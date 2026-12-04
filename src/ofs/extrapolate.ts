@@ -37,3 +37,39 @@ export function fillMissingNearest(values: Float32Array, nx: number, ny: number,
   }
   return src;
 }
+
+/**
+ * Fill every NaN cell with the value of its nearest finite cell (multi-source
+ * BFS over 8-connected neighbours; ties go to the first-reached source).
+ * Unlike fillMissingNearest this has no ring limit, so a whole land area gets
+ * a water level. Input is not mutated; all-NaN input yields an all-NaN copy.
+ */
+export function fillAllNearest(values: Float32Array, nx: number, ny: number): Float32Array {
+  const out = new Float32Array(values);
+  const queue = new Int32Array(nx * ny);
+  let head = 0, tail = 0;
+  for (let idx = 0; idx < out.length; idx++) {
+    if (!Number.isNaN(out[idx]!)) queue[tail++] = idx;
+  }
+  const seen = new Uint8Array(nx * ny);
+  for (let q = 0; q < tail; q++) seen[queue[q]!] = 1;
+  while (head < tail) {
+    const idx = queue[head++]!;
+    const i = idx % nx, j = (idx - i) / nx;
+    const v = out[idx]!;
+    for (let dj = -1; dj <= 1; dj++) {
+      const jj = j + dj;
+      if (jj < 0 || jj >= ny) continue;
+      for (let di = -1; di <= 1; di++) {
+        const ii = i + di;
+        if (ii < 0 || ii >= nx) continue;
+        const n = jj * nx + ii;
+        if (seen[n]) continue;
+        seen[n] = 1;
+        out[n] = v;
+        queue[tail++] = n;
+      }
+    }
+  }
+  return out;
+}

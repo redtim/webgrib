@@ -13,6 +13,7 @@ export type ColormapName =
   | 'ocean-currents'
   | 'water-level'
   | 'bathymetry'
+  | 'inundation'
   | 'mslp'
   | 'spread';
 
@@ -66,6 +67,8 @@ export function colormap(name: ColormapName): Uint8Array {
       lut[3] = 0; // index 0 (zero depth / dry) = fully transparent
       return lut;
     }
+    // Every entry opaque: 0 ft of flooding must still be visible.
+    case 'inundation': return buildFromPositionedStops(INUNDATION_STOPS);
     case 'mslp': return buildFromStops(MSLP_STOPS);
     case 'spread': {
       const lut = buildFromStops(SPREAD_STOPS);
@@ -267,6 +270,18 @@ const BATHYMETRY_STOPS: Array<{ t: number; rgb: [number, number, number] }> = [
   { t: 0.55,    rgb: [ 15,  40, 100] }, //  55 m
   { t: 0.75,    rgb: [ 10,  25,  75] }, //  75 m
   { t: 1.00,    rgb: [  5,  10,  40] }, // 100 m
+];
+// Inundation depth over ground, ft over a 0–6 range: light cyan (a skim of
+// water) → blues → deep violet (6+ ft). Kept clear of the water-level reds and
+// the bathymetry warm-to-blue ramp so flooded land reads as its own thing.
+// Positions are ft / 6.
+const INUNDATION_STOPS: Array<{ t: number; rgb: [number, number, number] }> = [
+  { t: 0.0, rgb: [190, 245, 255] }, // 0 ft
+  { t: 0.2, rgb: [110, 210, 240] }, // 1.2 ft
+  { t: 0.4, rgb: [60, 150, 225] },  // 2.4 ft
+  { t: 0.6, rgb: [70, 90, 205] },   // 3.6 ft
+  { t: 0.8, rgb: [85, 40, 170] },   // 4.8 ft
+  { t: 1.0, rgb: [55, 0, 105] },    // 6 ft
 ];
 // MSLP: blue (low pressure) → white (1013 hPa) → red (high pressure)
 const MSLP_STOPS: Array<[number, number, number]> = [

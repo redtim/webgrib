@@ -16,6 +16,7 @@
  * Nowcast range: 6 hours (n000–n006)
  */
 
+import { devOfsRun, devRunBaseUrl } from './devRun.js';
 import { parseDap2 } from './dap2.js';
 
 /**
@@ -468,6 +469,11 @@ export async function fetchSfbofsWaterLevel(
   if (cached) return cached;
 
   const zName = ZETA_VAR[datum];
+  if (devOfsRun && devOfsRun.date === date && devOfsRun.cycle === cycle) {
+    const result = await fetchDevRunWaterLevel(zName, fhour);
+    zetaCache.set(cacheKey, result);
+    return result;
+  }
   const resp = await fetch(zetaOpendapUrl(cycle, date, fhour, zName));
   if (!resp.ok) throw new Error(`SFBOFS ${zName} fetch failed: ${resp.status} ${resp.statusText}`);
   const buffer = await resp.arrayBuffer();
@@ -499,4 +505,30 @@ export async function fetchSfbofsWaterLevel(
   zetaCache.set(cacheKey, result);
 
   return result;
+}
+
+// ---------------------------------------------------------------------------
+// Dev-only hindcast override (see src/ofs/devRun.ts)
+// ---------------------------------------------------------------------------
+
+let devCoords: Promise<{ lat: Float32Array; lon: Float32Array }> | null = null;
+
+async function fetchF32(url: string): Promise<Float32Array> {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error(`hindcast file ${url}: ${resp.status} ${resp.statusText}`);
+  return new Float32Array(await resp.arrayBuffer());
+}
+
+/** Water level from a run extracted by scripts/extract-ofs-hindcast.py. */
+async function fetchDevRunWaterLevel(zName: string, fhour: number): Promise<OfsScalarField> {
+  const base = devRunBaseUrl(import.meta.env.BASE_URL, devOfsRun!);
+  devCoords ??= Promise.all([fetchF32(`${base}Latitude.f32`), fetchF32(`${base}Longitude.f32`)])
+    .then(([lat, lon]) => ({ lat, lon }));
+  const [{ lat, lon }, values] = await Promise.all([
+    devCoords,
+    fetchF32(`${base}${zName}.f${String(fhour).padStart(3, '0')}.f32`),
+  ]);
+  const ny = 329, nx = 553;
+  if (values.length !== nx * ny) throw new Error(`hindcast ${zName} f${fhour}: ${values.length} values, expected ${nx * ny}`);
+  return { values, lat, lon, nx, ny, bounds: computeBounds(lat, lon) };
 }

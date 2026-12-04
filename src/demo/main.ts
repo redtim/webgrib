@@ -17,8 +17,13 @@ import { DecodeClient } from '../worker/client.js';
 import { CATALOG, findVariable, displayRange, displayUnit, isAvailableFor, isSubhourly } from '../renderer/catalog.js';
 import type { CatalogVariable, VariableLevel, DeterministicModel, LayerQuery } from '../renderer/catalog.js';
 import { fetchSfbofsSurface, fetchSfbofsWaterLevel, latestCycle as sfbofsLatestCycle, SFBOFS_MAX_FHOUR } from '../ofs/sfbofs.js';
-import { computeWaterDepth } from '../bathymetry/waterDepth.js';
-import { fillMissingNearest } from '../ofs/extrapolate.js';
+import { fillMissingNearest, fillAllNearest } from '../ofs/extrapolate.js';
+import { DemClient, DemWorkerError } from '../bathymetry/demClient.js';
+import { classifyCell, M_TO_FT } from '../bathymetry/inundation.js';
+import type { CellClass } from '../bathymetry/inundation.js';
+import { interpolateDatums, loadSfBayDatums, sampleDatumGrid } from '../tides/datumField.js';
+import type { DatumGrid } from '../tides/datumField.js';
+import type { InundationOptions } from '../renderer/layers/scalarField.js';
 import { WaterMask } from '../renderer/layers/waterMask.js';
 import { sampleHrrrAtLatLon, sampleLccScalarAtLatLon, sampleLccPoint } from '../grib2/resample.js';
 import type { DecodedField } from '../grib2/types.js';
@@ -43,6 +48,7 @@ import { Timeline } from './timeline.js';
 import { Legend } from './legend.js';
 import type { LegendTick } from './legend.js';
 import { LevelSlider } from './levelSlider.js';
+import { devOfsRun, devRunFhour } from '../ofs/devRun.js';
 import { TideStationManager } from './tides.js';
 import { WaveBuoyManager, WAVE_BUOY_OVERLAY_ID } from './waveBuoys.js';
 import { EasyUI, getUiMode, easyLabel } from './easyMode.js';
@@ -57,6 +63,11 @@ const WIND_MAX = 35 * 0.514444; // 18 m/s = 35 kt
 
 /** Compute the best available SFBOFS cycle and forecast hour for a given valid time. */
 function ofsSchedule(validDate: Date): { cycle: number; date: string; fhour: number } {
+  if (devOfsRun) {
+    const fhour = devRunFhour(validDate.getTime(), devRunOriginMs() ?? validDate.getTime());
+    showDevRunBanner(devOfsRun.date, devOfsRun.cycle, fhour);
+    return { cycle: devOfsRun.cycle, date: devOfsRun.date, fhour };
+  }
   const { cycle, date } = sfbofsLatestCycle();
   const cycleMs = Date.UTC(
     parseInt(date.slice(0, 4)), parseInt(date.slice(4, 6)) - 1,
@@ -64,6 +75,27 @@ function ofsSchedule(validDate: Date): { cycle: number; date: string; fhour: num
   );
   const fhour = Math.max(1, Math.min(SFBOFS_MAX_FHOUR, Math.round((validDate.getTime() - cycleMs) / 3600000)));
   return { cycle, date, fhour };
+}
+
+/** Dev hindcast override: valid time of the timeline's first slot (= f000). */
+let devRunOriginMs: () => number | undefined = () => undefined;
+let devRunBanner: HTMLDivElement | null = null;
+
+/** Banner naming the past run and the real valid time while `?ofsrun=` is on. */
+function showDevRunBanner(date: string, cycle: number, fhour: number): void {
+  if (!devRunBanner) {
+    devRunBanner = document.createElement('div');
+    devRunBanner.style.cssText =
+      'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:20;padding:4px 10px;border-radius:6px;' +
+      'background:#7c2d12;color:#fff;font:600 12px system-ui;box-shadow:0 1px 4px #0008;pointer-events:none;';
+    document.body.appendChild(devRunBanner);
+  }
+  const runMs = Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6, 8), cycle);
+  const fmt = (ms: number): string => new Date(ms).toLocaleString('en-US', {
+    timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+  devRunBanner.textContent =
+    `HINDCAST (dev): SFBOFS ${fmt(runMs)} run, f${String(fhour).padStart(3, '0')} → valid ${fmt(runMs + fhour * 3600e3)} PT · timeline dates do not apply`;
 }
 
 // Wind tick marks in m/s (native unit) — converted to display unit dynamically
@@ -85,14 +117,70 @@ function ensureWaterMask(): Promise<WaterMask | null> {
 }
 
 /**
+ * Low ground cut off from the bay by levees, dikes and berms, each polygon
+ * carrying its spill height (m NAVD88) — see scripts/build-basins.py. Loaded
+ * once; without it every cell below the water level counts as reachable.
+ */
+let basinsPromise: Promise<WaterMask | null> | null = null;
+let inundationBasins: WaterMask | null = null;
+function ensureBasins(): Promise<WaterMask | null> {
+  if (!basinsPromise) {
+    basinsPromise = WaterMask.load(`${import.meta.env.BASE_URL}inundation/sfbay-basins.geojson`, 'spill')
+      .then((m) => { console.info(`basins loaded: ${m.polygons.length} polygons, ${m.vertexCount} vertices`); inundationBasins = m; return m; })
+      .catch((err: unknown) => { console.warn('basins unavailable, flooding ignores levees', err); return null; });
+  }
+  return basinsPromise;
+}
+
+/**
  * Passes of nearest-neighbour extrapolation applied to OFS fields before a
  * fine shoreline mask clips them. Four passes ≈ 1.1 km, comfortably past
  * the gap between the model's coarse coast and the real one.
  */
 const OFS_FILL_PASSES = 4;
-const M_TO_FT = 3.28084;
-/** Same for the ~250 m bathymetry grid behind the water-depth layer (~500 m). */
-const DEPTH_FILL_PASSES = 2;
+
+/**
+ * SF Bay vertical datums (NAVD88 and MHHW above MLLW), interpolated once
+ * from the CO-OPS stations onto a coarse grid over the SFBOFS domain. The
+ * promise is cached; a failed load is retried on the next use.
+ */
+const DATUM_GRID_NX = 276;
+const DATUM_GRID_NY = 164;
+let datumGridPromise: Promise<DatumGrid> | null = null;
+function ensureDatumGrid(bounds: LatLonBounds): Promise<DatumGrid> {
+  if (!datumGridPromise) {
+    datumGridPromise = loadSfBayDatums(`${import.meta.env.BASE_URL}datums/sfbay-datums.json`)
+      .then((stations) => interpolateDatums(stations, bounds, DATUM_GRID_NX, DATUM_GRID_NY));
+    datumGridPromise.catch(() => { datumGridPromise = null; });
+  }
+  return datumGridPromise;
+}
+
+/** Bilinear sample of a grid whose nodes sit on the bounds edges (row 0 = latMin); NaN outside. */
+function sampleNodeGrid(g: InundationOptions['wlLand'], lon: number, lat: number): number {
+  const { nx, ny, bounds, values } = g;
+  const fx = ((lon - bounds.lonMin) / (bounds.lonMax - bounds.lonMin)) * (nx - 1);
+  const fy = ((lat - bounds.latMin) / (bounds.latMax - bounds.latMin)) * (ny - 1);
+  if (!(fx >= 0 && fx <= nx - 1 && fy >= 0 && fy <= ny - 1)) return NaN;
+  const i0 = Math.min(Math.floor(fx), nx - 2);
+  const j0 = Math.min(Math.floor(fy), ny - 2);
+  const tx = fx - i0, ty = fy - j0;
+  const at = (i: number, j: number): number => values[j * nx + i]!;
+  return (at(i0, j0) * (1 - tx) + at(i0 + 1, j0) * tx) * (1 - ty) +
+    (at(i0, j0 + 1) * (1 - tx) + at(i0 + 1, j0 + 1) * tx) * ty;
+}
+
+/** The two layers that composite forecast flooding above ground. */
+const INUNDATION_LAYER_IDS = new Set(['sfbofs-water-level', 'sfbay-water-depth']);
+const isInundationLayer = (v: CatalogVariable | null): boolean => !!v && INUNDATION_LAYER_IDS.has(v.id);
+
+/** Debounce after the map stops moving before asking for a new DEM window. */
+const DEM_DEBOUNCE_MS = 250;
+/** DEM window = view bounds grown by this fraction of the view on every side. */
+const DEM_VIEW_PAD = 0.25;
+
+const INUNDATION_CAVEAT =
+  'Flooding shown where the forecast water level is above the ground and can reach it over the lowest levee or berm in the 3 m elevation data. Tide gates, culverts and pumps are not modeled.';
 
 /**
  * Particle motion for ocean currents. Currents peak around 1.5 m/s versus
@@ -385,6 +473,22 @@ async function main(): Promise<void> {
   const legend = new Legend(panelRoot);
   const legendEl = panelRoot.querySelector<HTMLElement>('.legend')!;
 
+  // Second legend for flooding above ground, with its caveat; always placed
+  // right after the main legend (see placeLegend).
+  const inundationWrap = document.createElement('div');
+  inundationWrap.style.display = 'none';
+  const inundationLegend = new Legend(inundationWrap);
+  const inundationNote = document.createElement('div');
+  inundationNote.textContent = INUNDATION_CAVEAT;
+  inundationNote.style.cssText = 'font-size:10px;line-height:1.3;color:#8b949e;margin-top:2px;';
+  inundationWrap.appendChild(inundationNote);
+  panelRoot.appendChild(inundationWrap);
+  const showInundationLegend = (on: boolean): void => {
+    if (on) inundationLegend.update('inundation', 0, 6, 'ft above ground', undefined, 0.25);
+    else inundationLegend.hide();
+    inundationWrap.style.display = on ? '' : 'none';
+  };
+
   // Append collapsible layers section after the legend
   panelRoot.appendChild(expandBtn);
   panelRoot.appendChild(layersWrap);
@@ -400,6 +504,8 @@ async function main(): Promise<void> {
       }
     },
   });
+
+  devRunOriginMs = () => timeline.slots()[0]?.validMs;
 
   const levelSlider = new LevelSlider({
     parent: layersWrap,
@@ -431,6 +537,7 @@ async function main(): Promise<void> {
   const placeLegend = (): void => {
     if (getUiMode() === 'easy') easyUi.legendSlot.appendChild(legendEl);
     else panelRoot.insertBefore(legendEl, expandBtn);
+    legendEl.after(inundationWrap);
   };
   const easyUi: EasyUI = new EasyUI({
     onSelect: selectVariable,
@@ -934,6 +1041,152 @@ async function main(): Promise<void> {
   }
   onUnitChange(refreshLegend);
 
+  // ---- forecast flooding above ground (Water Level / Water Depth) -----------
+  //
+  // One DEM client and one datum grid serve both layers. The DEM window
+  // follows the view (moveend, debounced); a timeline change only swaps the
+  // water surface (wlLand), never the DEM or datums.
+
+  /** What the composite currently draws, for the inspect popup. null = off. */
+  let inundation: { mode: InundationOptions['mode']; wlLand: InundationOptions['wlLand']; datum: DatumGrid } | null = null;
+  let demClient: DemClient | null = null;
+  /** View key of the newest DEM request ('' = none, or the last one failed). */
+  let demKey = '';
+  let demState: 'idle' | 'loading' | 'error' = 'idle';
+  /** The inundation layer's own status text; the DEM note is appended to it. */
+  let inundationStatus = '';
+
+  function refreshInundationStatus(): void {
+    if (!isInundationLayer(currentVariable)) return;
+    // Empty while a load is in flight (or failed): leave its status alone.
+    if (!inundationStatus) return;
+    const depthMode = inundation?.mode === 'depth';
+    const mosaic = demClient?.latest() ?? null;
+    let note = '';
+    if (demState === 'error') {
+      note = depthMode
+        ? 'ground elevation unavailable \u2014 water depth needs it'
+        : 'ground elevation unavailable \u2014 showing water level only';
+    } else if (demState === 'loading' || (depthMode && !mosaic)) {
+      // Water Depth is blank until the first DEM window arrives.
+      note = 'loading ground elevation\u2026';
+    } else if (depthMode && mosaic && (mosaic.nx === 0 || mosaic.ny === 0)) {
+      note = 'no ground elevation data in view';
+    }
+    setStatus(note ? `${inundationStatus} \u2014 ${note}` : inundationStatus);
+  }
+
+  function clearInundation(): void {
+    inundation = null;
+    scalarLayer.setInundation(null);
+    showInundationLegend(false);
+  }
+
+  /** Ask the DEM worker for the current view, unless that view was already requested. */
+  function requestDemForView(): void {
+    if (!inundation || !isInundationLayer(currentVariable) || map.isMoving()) return;
+    const b = map.getBounds();
+    const west = b.getWest(), east = b.getEast(), south = b.getSouth(), north = b.getNorth();
+    const padX = (east - west) * DEM_VIEW_PAD, padY = (north - south) * DEM_VIEW_PAD;
+    const bounds: LatLonBounds = { lonMin: west - padX, lonMax: east + padX, latMin: south - padY, latMax: north + padY };
+    // One DEM pixel per CSS pixel: on HiDPI screens this is half the device
+    // resolution, which keeps windows (and bytes) 4x smaller; zoomed in, the
+    // 3 m base level is reached either way.
+    const degPerScreenPx = (east - west) / Math.max(1, map.getCanvas().clientWidth);
+    const key = [bounds.lonMin, bounds.lonMax, bounds.latMin, bounds.latMax, degPerScreenPx].map((v) => v.toPrecision(7)).join(',');
+    if (key === demKey) return;
+    demKey = key;
+
+    // After a worker error the worker may be dead: recreate it lazily.
+    demClient ??= new DemClient();
+    const client = demClient;
+    demState = 'loading';
+    refreshInundationStatus();
+    client.request(bounds, degPerScreenPx).then(
+      (mosaic) => {
+        if (!mosaic) return; // superseded: the newer request owns the state
+        demState = 'idle';
+        scalarLayer.setDem(mosaic);
+        refreshInundationStatus();
+        refreshInspect();
+      },
+      (err: unknown) => {
+        console.warn('DEM request failed', err);
+        // Only a dead worker needs replacing; a tile-failure reply leaves it healthy.
+        if (err instanceof DemWorkerError && client === demClient) {
+          client.dispose();
+          demClient = null;
+        }
+        demKey = '';
+        demState = 'error';
+        scalarLayer.setDem(null);
+        refreshInundationStatus();
+        refreshInspect();
+      },
+    );
+  }
+
+  let demTimer: ReturnType<typeof setTimeout> | undefined;
+  map.on('moveend', () => {
+    clearTimeout(demTimer);
+    demTimer = setTimeout(requestDemForView, DEM_DEBOUNCE_MS);
+  });
+
+  type InundationSample = { cls: CellClass; wl: number; ground: number; inPolygon: boolean; spill: number };
+
+  /**
+   * Classify a point the way the shader does: water level and ground in
+   * m MLLW (ground NaN = no DEM). null when the composite is off or the
+   * point is outside the water-level grid.
+   */
+  function sampleInundation(lng: number, lat: number): InundationSample | null {
+    if (!inundation || !map.getLayer('hrrr-scalar') || !scalarLayer.isVisible()) return null;
+    const wl = sampleNodeGrid(inundation.wlLand, lng, lat);
+    if (Number.isNaN(wl)) return null;
+    const datum = sampleDatumGrid(inundation.datum, lng, lat);
+    const ground = (demClient?.sampleGround(lng, lat) ?? NaN) + datum.navd88;
+    const inPolygon = windLayer.isWaterAt(lng, lat);
+    const spill = (inundationBasins?.valueAt(lng, lat) ?? NaN) + datum.navd88;
+    const cls = classifyCell({ wl, ground, mhhw: datum.mhhw, inPolygon, spill });
+    return { cls, wl, ground, inPolygon, spill };
+  }
+
+  /**
+   * Popup rows for the two flooding layers, or null for other layers.
+   * Flooded land and dry ground get their own row; bay points show the
+   * layer's value (water level, or water depth = wl − ground).
+   */
+  function inundationRows(lng: number, lat: number, valueKey: string): string[] | null {
+    if (!inundation || !isInundationLayer(currentVariable)) return null;
+    const p = sampleInundation(lng, lat);
+    if (!p) return [];
+    const fmt = (v: number): string => currentVariable?.format?.(v) ?? v.toFixed(1);
+    if (p.cls === 'inundated') {
+      const over = (p.wl - p.ground) * M_TO_FT;
+      return [inspectRow('Flooding', `\u2248 ${over.toFixed(1)} ft of water above ground (ground ${(p.ground * M_TO_FT).toFixed(1)} ft MLLW)`)];
+    }
+    if (p.cls === 'dry') {
+      if (Number.isNaN(p.ground)) return [];
+      const rows = [inspectRow('Ground', `${(p.ground * M_TO_FT).toFixed(1)} ft MLLW (dry)`)];
+      // Below the water but cut off: say what protects it.
+      if (p.wl > p.ground && !Number.isNaN(p.spill)) {
+        rows.push(inspectRow('Protected', `behind a levee/berm until water tops ${(p.spill * M_TO_FT).toFixed(1)} ft MLLW`));
+      }
+      return rows;
+    }
+    if (inundation.mode === 'depth') {
+      if (Number.isNaN(p.ground)) return [];
+      // At or below ground the pixel is dry, not negative depth.
+      return [p.wl <= p.ground ? inspectRow(valueKey, 'dry') : inspectRow(valueKey, fmt(p.wl - p.ground))];
+    }
+    // Water Level bay: the drawn field (ft MLLW). Not gated on the shoreline
+    // polygon: wet tidal flats outside it are bay too, and like the shader
+    // they fall back to the filled water surface where the field is NaN.
+    const s = scalarLayer.sampleAt(lng, lat);
+    const v = s && !Number.isNaN(s.value) ? s.value : p.inPolygon ? NaN : p.wl * M_TO_FT;
+    return Number.isNaN(v) ? [] : [inspectRow(valueKey, fmt(v))];
+  }
+
   // ---- load a variable at a specific level ----------------------------------
 
   /** loadLevelNow, with the easy-mode busy indicator shown while any load is in flight. */
@@ -978,6 +1231,8 @@ async function main(): Promise<void> {
     const isStale = () => gen !== loadGen;
 
     currentVariable = variable;
+    // Only the two SF Bay water layers composite flooding above ground.
+    if (!isInundationLayer(variable)) clearInundation();
     scalarLayer.setValueStep(variable.step ?? 0);
     panel.setActive(variable.id);
     easyUi.setActive(variable);
@@ -1201,12 +1456,21 @@ async function main(): Promise<void> {
 
   async function loadSfbofsWaterLevel(variable: CatalogVariable, isStale: () => boolean): Promise<void> {
     const displayName = variable.label;
+    inundationStatus = ''; // DEM updates must not overwrite this load's status
     setStatus(`fetching ${displayName}...`);
 
     const { cycle, date, fhour } = ofsSchedule(timeline.validDate());
 
     // MLLW in feet, the datum and unit the NOAA station markers use.
-    const [rawField, waterMask] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask()]);
+    const [rawField, waterMask, basins] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask(), ensureBasins()]);
+    if (isStale()) return;
+    scalarLayer.setBasins(basins);
+    // Datums only feed the flooding composite: without them the layer is
+    // exactly today's water level.
+    const datum = await ensureDatumGrid(rawField.bounds).catch((err: unknown) => {
+      console.warn('SF Bay datums unavailable, flooding above ground disabled', err);
+      return null;
+    });
     if (isStale()) return;
 
     const feet = rawField.values.map((v) => v * M_TO_FT);
@@ -1238,6 +1502,18 @@ async function main(): Promise<void> {
     scalarLayer.setDataLatLon(scalarInput, field.bounds);
     if (variable.range) scalarLayer.setValueRange(variable.range);
 
+    // Flooding above ground: the water surface (m MLLW) filled across all
+    // land, compared per pixel with the DEM. Only wlLand changes per hour.
+    if (datum) {
+      const wlLand = { values: fillAllNearest(rawField.values, rawField.nx, rawField.ny), nx: rawField.nx, ny: rawField.ny, bounds: rawField.bounds };
+      scalarLayer.setInundation({ mode: 'level', wlLand, datum, valueScale: M_TO_FT });
+      scalarLayer.setInundationRange([0, 6], 0.25);
+      inundation = { mode: 'level', wlLand, datum };
+      showInundationLegend(true);
+    } else {
+      clearInundation();
+    }
+
     // Water level is a scalar-only layer — hide any lingering particle overlay.
     hideFillParticles();
 
@@ -1245,7 +1521,8 @@ async function main(): Promise<void> {
       legend.update(variable.colormap, variable.range[0], variable.range[1], variable.unit ?? 'm', undefined, variable.step);
     }
 
-    if (lastFitVariable !== variable.id) {
+    const fitting = lastFitVariable !== variable.id;
+    if (fitting) {
       lastFitVariable = variable.id;
       map.fitBounds(
         [[field.bounds.lonMin, field.bounds.latMin], [field.bounds.lonMax, field.bounds.latMax]],
@@ -1253,43 +1530,56 @@ async function main(): Promise<void> {
       );
     }
 
-    setStatus(`${displayName} loaded (${field.nx}\u00D7${field.ny}, cycle ${date} t${String(cycle).padStart(2, '0')}z f${String(fhour).padStart(3, '0')})`);
+    inundationStatus = `${displayName} loaded (${field.nx}\u00D7${field.ny}, cycle ${date} t${String(cycle).padStart(2, '0')}z f${String(fhour).padStart(3, '0')})`;
+    refreshInundationStatus();
+    // A fit ends in moveend, which requests the DEM for the new view.
+    if (datum && !fitting) requestDemForView();
   }
 
-  // ---- SF Bay live water depth (CUDEM bathy + SFBOFS zeta) -----------------
+  // ---- SF Bay water depth (SFBOFS zetatomllw − CUDEM ground, per pixel) ----
 
   async function loadSfBayWaterDepth(variable: CatalogVariable, isStale: () => boolean): Promise<void> {
     const displayName = variable.label;
+    inundationStatus = ''; // DEM updates must not overwrite this load's status
     setStatus(`fetching ${displayName}...`);
 
     const { cycle, date, fhour } = ofsSchedule(timeline.validDate());
 
-    const [zeta, waterMask] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour), ensureWaterMask()]);
+    const [raw, waterMask, basins] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask(), ensureBasins()]);
     if (isStale()) return;
-    const depth = await computeWaterDepth(zeta);
+    scalarLayer.setBasins(basins);
+    const datum = await ensureDatumGrid(raw.bounds);
     if (isStale()) return;
-
-    // The bathymetry grid is ~250 m, so cells whose centre is on land are
-    // NaN even where part of the cell is water. With the 3 m shoreline doing
-    // the clipping, grow the field two cells so those partial cells fill in.
-    const values = waterMask
-      ? fillMissingNearest(depth.values, depth.nx, depth.ny, DEPTH_FILL_PASSES)
-      : depth.values;
     scalarLayer.setWaterMask(waterMask);
 
+    // Depth = water surface − ground, computed in the shader from the 3 m
+    // DEM. The field itself is the filled water level (m MLLW); it only sets
+    // the layer's bounds and the inspect sampling grid.
+    const wlLand = { values: fillAllNearest(raw.values, raw.nx, raw.ny), nx: raw.nx, ny: raw.ny, bounds: raw.bounds };
+    let zMin = Infinity, zMax = -Infinity;
+    for (const v of wlLand.values) {
+      if (Number.isFinite(v)) {
+        if (v < zMin) zMin = v;
+        if (v > zMax) zMax = v;
+      }
+    }
     const scalarInput = {
-      values,
-      nx: depth.nx, ny: depth.ny,
-      min: depth.min,
-      max: depth.max,
+      values: wlLand.values,
+      nx: wlLand.nx, ny: wlLand.ny,
+      min: Number.isFinite(zMin) ? zMin : 0,
+      max: Number.isFinite(zMax) ? zMax : 0,
       missingValue: NaN,
     };
 
     if (!map.getLayer('hrrr-scalar')) map.addLayer(scalarLayer, beforeId);
     scalarLayer.setVisible(true);
     if (variable.colormap) scalarLayer.setColormap(variable.colormap);
-    scalarLayer.setDataLatLon(scalarInput, depth.bounds);
+    scalarLayer.setDataLatLon(scalarInput, wlLand.bounds);
     if (variable.range) scalarLayer.setValueRange(variable.range);
+    scalarLayer.setInundation({ mode: 'depth', wlLand, datum, valueScale: 1 });
+    scalarLayer.setInundationRange([0, 6], 0.25);
+    inundation = { mode: 'depth', wlLand, datum };
+    showInundationLegend(true);
 
     hideFillParticles();
 
@@ -1297,15 +1587,19 @@ async function main(): Promise<void> {
       legend.update(variable.colormap, variable.range[0], variable.range[1], variable.unit ?? 'm', undefined, variable.step);
     }
 
-    if (lastFitVariable !== variable.id) {
+    const fitting = lastFitVariable !== variable.id;
+    if (fitting) {
       lastFitVariable = variable.id;
       map.fitBounds(
-        [[depth.bounds.lonMin, depth.bounds.latMin], [depth.bounds.lonMax, depth.bounds.latMax]],
+        [[wlLand.bounds.lonMin, wlLand.bounds.latMin], [wlLand.bounds.lonMax, wlLand.bounds.latMax]],
         { padding: 20, maxZoom: 16 },
       );
     }
 
-    setStatus(`${displayName} loaded (${depth.nx}\u00D7${depth.ny}, cycle ${date} t${String(cycle).padStart(2, '0')}z f${String(fhour).padStart(3, '0')})`);
+    inundationStatus = `${displayName} loaded (cycle ${date} t${String(cycle).padStart(2, '0')}z f${String(fhour).padStart(3, '0')})`;
+    refreshInundationStatus();
+    // A fit ends in moveend, which requests the DEM for the new view.
+    if (!fitting) requestDemForView();
   }
 
   // ---- apparent wind (HRRR/RRFS 10m wind − OFS current) ---------------------
@@ -1903,8 +2197,13 @@ async function main(): Promise<void> {
     if (ownsParticles && windText) {
       rows.push(inspectRow(fillName, windText));
     } else {
-      const s = sampleFill(lng, lat);
-      if (s) rows.push(inspectRow(fillName, currentVariable?.format?.(s.value) ?? s.value.toFixed(1)));
+      const inun = inundationRows(lng, lat, fillName);
+      if (inun) {
+        rows.push(...inun);
+      } else {
+        const s = sampleFill(lng, lat);
+        if (s) rows.push(inspectRow(fillName, currentVariable?.format?.(s.value) ?? s.value.toFixed(1)));
+      }
       if (windText) rows.push(inspectRow('Wind', windText));
     }
 
@@ -1927,10 +2226,18 @@ async function main(): Promise<void> {
     const spacer = (): void => { if (rows.length) rows.push('<div style="height:4px"></div>'); };
 
     // A wind-type fill is fully described by the speed/direction block below.
-    const s = fillOwnsParticles(currentVariable) ? null : sampleFill(lng, lat);
-    if (s) {
-      rows.push(`<div class="inspect-title">${escapeHtml(displayName || 'Scalar')}</div>`);
-      rows.push(inspectRow('value', currentVariable?.format?.(s.value) ?? s.value.toFixed(3)));
+    const inun = fillOwnsParticles(currentVariable) ? null : inundationRows(lng, lat, 'value');
+    if (inun) {
+      if (inun.length) {
+        rows.push(`<div class="inspect-title">${escapeHtml(displayName || 'Scalar')}</div>`);
+        rows.push(...inun);
+      }
+    } else {
+      const s = fillOwnsParticles(currentVariable) ? null : sampleFill(lng, lat);
+      if (s) {
+        rows.push(`<div class="inspect-title">${escapeHtml(displayName || 'Scalar')}</div>`);
+        rows.push(inspectRow('value', currentVariable?.format?.(s.value) ?? s.value.toFixed(3)));
+      }
     }
 
     const w = sampleWind(lng, lat);

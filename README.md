@@ -70,6 +70,19 @@ No server-side processing is required. All GRIB2 decoding, projection math, and 
 3. Data is passed to `ScalarFieldLayer.setDataLatLon()` (simpler lat/lon shader) and `WindyLayer.setWindLatLon()` (no LCC resampling needed)
 4. Both layers are clipped to a high-resolution shoreline polygon (`public/shoreline/sfbay-water.geojson`, see [Shoreline mask](#shoreline-mask-srcrendererlayerswatermaskts)). Before clipping, `fillMissingNearest()` grows the field a few cells into the model's land mask so the polygon, not the ~275 m model coast, decides the edge
 
+### Data flow (SF Bay Water Level / Water Depth, flooding above ground)
+
+1. Both layers fetch SFBOFS `zetatomllw` (water level, m above MLLW). `fillAllNearest()` extends it across every land cell to give a water surface `wlLand` that exists inland
+2. Ground comes from NOAA NCEI CUDEM 1/9 arc-second (~3 m) topobathy, read in the browser. On `moveend` (debounced 250 ms) `DemClient` asks a worker (`src/bathymetry/demWorker.ts`) for the view plus a 25 % margin at about one DEM pixel per screen pixel; the worker picks the matching COG overview, reads only the needed byte ranges from each intersecting tile with geotiff.js, and returns one Float32 mosaic (m NAVD88, NaN = no data). Superseded requests are dropped; the previous mosaic stays on screen until the new one arrives
+3. Vertical datums: `public/datums/sfbay-datums.json` holds NAVD88 and MHHW above MLLW at the CO-OPS stations in the domain (built by `scripts/build-datums.mjs`). `interpolateDatums()` grids them once by inverse-distance weighting (276×164 over the SFBOFS domain) so ground converts to MLLW per location: `ground_mllw = dem_navd88 + navd88_above_mllw`
+4. `ScalarFieldLayer` composites per pixel (`classifyCell()` in `src/bathymetry/inundation.ts` is the CPU mirror used by the inspect popup): inside the shoreline polygon → bay; else ground below MHHW and under water → bay (wet tidal flat); else ground at or above MHHW and under water → **flooded**, coloured by depth of water above ground (ft, 0–6, `inundation` colormap, second legend); else dry (transparent)
+5. Bay pixels show the layer's own value: Water Level shows ft MLLW as before; Water Depth shows `wl − ground` (m) from the 3 m DEM and is blank until the DEM window arrives. Where there is no DEM (the Delta east of 121.75 W) Water Level renders exactly as it did without the composite
+6. Changing the forecast hour re-fetches only the water level; the DEM and datum textures are reused
+
+Flooding is shown where the forecast water level is above the ground **and** the bay can reach that ground. Reachability comes from `public/inundation/sfbay-basins.geojson`, built by `scripts/build-basins.py`: for every low basin cut off from the bay by a levee, dike or berm, it stores the spill height (m NAVD88), the lowest crest on any path from the bay, computed by morphological reconstruction over the 6 m CUDEM overview seeded from the shoreline water polygon. A cell in a basin floods only once the water level tops that spill height; the inspect popup reports "Protected … until water tops X ft MLLW".
+
+Limits: tide gates, culverts and pumps are invisible to the DEM, so a gated channel counts as open (Foster City's low point is a ~2.1 m NAVD88 berm on the Seal Slough / Marina Lagoon side). Water is treated as unlimited (a brief overtop floods the whole basin to the water level). Basins smaller than ~2000 m² are ignored.
+
 ---
 
 ## Project Structure
@@ -103,6 +116,15 @@ gribwebview/
 │   │       ├── jpeg2000.ts             Template 5.40: JPEG 2000 wavelet compression
 │   │       ├── jpxBootstrap.ts         Lazy JPEG 2000 decoder loader (jpx.js / OpenJPEG WASM)
 │   │       └── png.ts                  Template 5.41: PNG lossless compression
+│   │
+│   ├── bathymetry/                     ── SF Bay ground elevation and flooding ──
+│   │   ├── cudem.ts                    CUDEM tile index, overview choice, mosaic planning
+│   │   ├── demWorker.ts                Worker: reads CUDEM COG windows with geotiff.js, mosaics them
+│   │   ├── demClient.ts                Main-thread DEM client (newest request wins)
+│   │   └── inundation.ts               Bay / flooded / dry classification (CPU mirror of the shader)
+│   │
+│   ├── tides/
+│   │   └── datumField.ts               CO-OPS station datums → NAVD88/MHHW grid (IDW)
 │   │
 │   ├── ofs/                            ── Ocean Forecast System data access ──
 │   │   ├── extrapolate.ts              Nearest-neighbour fill of NaN (land) cells before shoreline clipping
@@ -509,8 +531,9 @@ User preferences persist to `localStorage` and are reactive — changing a unit 
 | **RRFS** | `noaa-rrfs-ops-pds.s3.amazonaws.com` | GRIB2 + .idx (`2dfld` surface, `prslev` isobaric, `2dfld.subh` 15-minute) | Lambert Conformal Conic (same grid as HRRR) | 3 km, 1799x1059, hourly to f084 at 00/06/12/18z; hourly output only at 00/03/.../21z | Same catalog as HRRR, except Echo Top and Vertical Velocity |
 
 **Sub-hourly steps.** The timeline's **15 min** toggle adds quarter-hour ticks through f018, read from each model's sub-hourly file. Only the fields both models publish there are available at those steps: 2 m temperature and dew point, 10 m and 80 m wind, gust, precipitation rate, composite reflectivity, visibility (and Echo Top on HRRR). RRFS cycles off the 3-hourly schedule publish nothing but the sub-hourly file, so they appear in the run dropdown marked *(sub-hourly fields)*, serve those fields hourly or at 15-minute steps to f018, and are left out of the blended *Latest* run.
-| **SFBOFS** | `opendap.co-ops.nos.noaa.gov` (via CORS proxy) | DAP2 binary | Regular lat/lon | 329x553 | Ocean surface currents (u/v) |
-| **CUDEM** | `noaa-nos-coastal-lidar-pds.s3.amazonaws.com` (build time only) | Cloud-optimized GeoTIFF | Regular lat/lon | 1/9 arc-second (~3 m), 20 tiles | Topobathy elevation → shoreline polygon |
+| **SFBOFS** | `opendap.co-ops.nos.noaa.gov` (via CORS proxy) | DAP2 binary | Regular lat/lon | 329x553 | Ocean surface currents (u/v), water level (`zetatomllw`) |
+| **CUDEM** | `noaa-nos-coastal-lidar-pds.s3.amazonaws.com` (build time, and HTTP Range reads from the browser) | Cloud-optimized GeoTIFF | Regular lat/lon | 1/9 arc-second (~3 m), 20 tiles | Topobathy elevation → shoreline polygon, ground for Water Depth and flooding |
+| **CO-OPS datums** | `api.tidesandcurrents.noaa.gov/mdapi` (build time only) | JSON | Station points | — | NAVD88 and MHHW above MLLW → `public/datums/sfbay-datums.json` |
 | **NEXRAD Level II** | `unidata-nexrad-level2.s3.amazonaws.com` | Archive II (bzip2 or gzip), read in the browser | Polar, per radar | Lowest tilts, one volume every few minutes | Reflectivity, velocity |
 | **Lightning** | `wss://ws1.blitzortung.org/` | LZW-compressed JSON | Point data | Real-time | Strike lat/lon/time/polarity |
 | **NDBC** | `www.ndbc.noaa.gov/data/realtime2/` (via CORS proxy) | Text, `value (freq)` pairs | Buoy point data | Hourly, ~45 days | Wave energy spectrum E(f) + directional moments α1, α2, r1, r2 |

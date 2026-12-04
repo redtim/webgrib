@@ -39,8 +39,9 @@ BUCKET = "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/dem/NCEI_ninth_Top
 # SFBOFS regulargrid extent (0.0025° spacing, 553×329).
 DOMAIN = dict(lon_min=-123.04, lon_max=-121.66, lat_min=37.41, lat_max=38.23)
 
-# Water/land threshold in metres NAVD88. NAVD88 ≈ MSL − 0.035 m at the
-# Golden Gate, so 0 m is effectively mean sea level.
+# Water/land threshold in metres NAVD88. 0 m NAVD88 ≈ MLLW around the bay
+# (NAVD88 ≈ MSL − 0.97 m per CO-OPS datums), so the polygon is roughly the
+# low-tide line.
 WATER_THRESHOLD_M = 0.0
 
 # Point known to be in the Bay, used to pick the connected water body.
@@ -48,18 +49,9 @@ GOLDEN_GATE = Point(-122.478, 37.818)
 
 # Tiles that intersect the domain and exist in the bucket. Name encodes the
 # tile's north edge (nXXxYY) and west edge (wZZZxWW), each 0.25° square.
-TILES = [
-    ("n37x50", "w122x00", "2022v1"), ("n37x50", "w122x25", "2022v1"),
-    ("n37x50", "w122x50", "2022v1"), ("n37x50", "w122x75", "2022v1"),
-    ("n37x75", "w122x00", "2022v1"), ("n37x75", "w122x25", "2022v1"),
-    ("n37x75", "w122x50", "2022v1"), ("n37x75", "w122x75", "2022v1"),
-    ("n38x00", "w122x00", "2022v1"), ("n38x00", "w122x25", "2022v1"),
-    ("n38x00", "w122x50", "2022v1"), ("n38x00", "w122x75", "2022v1"),
-    ("n38x00", "w123x00", "2025v1"), ("n38x00", "w123x25", "2025v1"),
-    ("n38x25", "w122x00", "2022v1"), ("n38x25", "w122x25", "2022v1"),
-    ("n38x25", "w122x50", "2022v1"), ("n38x25", "w122x75", "2022v1"),
-    ("n38x25", "w123x00", "2025v1"), ("n38x25", "w123x25", "2025v1"),
-]
+# The list lives in cudem-tiles.json, shared with the web app.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cudem-tiles.json")) as _f:
+    TILES = [(t["n"], t["w"], t["ver"]) for t in json.load(_f)]
 
 
 def tile_bounds(n: str, w: str) -> tuple[float, float, float, float]:

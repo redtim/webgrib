@@ -16,3 +16,5 @@ test/fixtures/*.idx
 # Claude Code local state
 .claude/settings.local.json
 .claude/worktrees/
+__pycache__/
+dev-data/
