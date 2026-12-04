@@ -6,6 +6,26 @@ No server-side processing is required. All GRIB2 decoding, projection math, and 
 
 **Tech stack:** TypeScript, Vite, MapLibre GL JS, WebGL2 (GLSL ES 3.0), Canvas 2D, Web Workers
 
+
+## Spyglass workspaces (`index.html`)
+
+The site opens on **Spyglass**: six workspaces that share one shell (`src/app/`) and one point-data layer (`src/data/`). Each workspace leads with an answer, then shows why, then the raw data and sources.
+
+| Workspace | What it answers | Main data |
+|---|---|---|
+| Water · Sail & Boat | When to leave on a trip and what each leg will be like | HRRR/best-match wind per leg, CO-OPS currents and tides, marine waves |
+| Wind & Wave | Which spot is on, when | HRRR + NBM per spot, NWS station obs, Golden Gate current |
+| Snow · Ski & Ride | Which day and resort has the good snow | Elevation-downscaled snowfall/wind per resort, avalanche.org, Caltrans chains |
+| Trail | Best start time for a route; trail wetness | Forecast at each waypoint at time-on-route, CAMS AQI, past 72 h rain |
+| Watch · Home & Hazards | What's coming to my places | Forecast per saved place, NWS alerts and forecast, tides, radar |
+| Lab | How the models compare at a point | HRRR/NBM/GFS/ECMWF/ICON/GEM, GEFS plume, Skew-T, verification vs obs |
+
+**Why it loads in about a second:** timeseries come from small point requests (Open-Meteo, NWS, CO-OPS, avalanche.org, IEM tiles), all CORS-enabled, fired in parallel, each with an 8 s timeout and a short in-memory cache (`src/data/http.ts`). Several spots go in one Open-Meteo request (`forecastMulti`). Decoding one GRIB message per forecast hour just to read one pixel would be slow and hard on NOAA's servers.
+
+A workspace implements `Workspace` (`src/app/workspace.ts`): it fills the answer panel, adds map layers through `ctx.layers` (removed automatically when you leave), and follows the shared time scrubber. Decision rules are pure functions in `src/workspaces/<id>/rules.ts`, unit-tested in `test/ws-<id>.test.ts`.
+
+The original full map viewer (all HRRR/RRFS/GEFS fields, SFBOFS, inundation, radar) is still at **`classic.html`**; Lab and the top bar link to it. Open work is tracked with the [`spyglass` label](https://github.com/redtim/webgrib/labels/spyglass).
+
 ---
 
 ## Architecture

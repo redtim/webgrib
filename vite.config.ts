@@ -117,6 +117,10 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: true,
+    rollupOptions: {
+      // Spyglass workspaces at the root; the original full map viewer stays at classic.html.
+      input: { main: 'index.html', classic: 'classic.html' },
+    },
   },
   worker: {
     format: 'es',
