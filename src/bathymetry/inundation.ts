@@ -8,7 +8,7 @@ export type CellClass = 'bay' | 'inundated' | 'dry';
  * `ground` NaN means no DEM coverage.
  *
  * Keep the order of checks in step with the composite branch of FS_LATLON in
- * src/gl/ (scalar lat/lon shader), which implements the same rule on the GPU.
+ * src/renderer/layers/scalarField.ts, which implements the same rule on the GPU.
  */
 export function classifyCell(p: { wl: number; ground: number; mhhw: number; inPolygon: boolean }): CellClass {
   if (p.inPolygon) return 'bay';

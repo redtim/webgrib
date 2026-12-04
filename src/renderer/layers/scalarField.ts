@@ -25,6 +25,7 @@ import { buildProgram } from '../gl/program.js';
 import {
   createColormapTexture,
   createScalarTexture,
+  createVectorTexture,
   enableFloatTextureExtensions,
   type FloatTexture,
 } from '../gl/texture.js';
@@ -35,6 +36,8 @@ import {
   type LatLonBounds, type LatLonUniforms,
 } from '../projections/latlon.js';
 import { WATER_MASK_GLSL, WaterMask, WaterMaskGL } from './waterMask.js';
+import type { DemMosaic } from '../../bathymetry/demClient.js';
+import type { DatumGrid } from '../../tides/datumField.js';
 
 const VS = /* glsl */ `#version 300 es
 in  vec2 aMercator;     // [0,1]² Web Mercator unit square
@@ -96,6 +99,21 @@ uniform vec2      uValueRange;
 uniform float     uStep;
 uniform float     uOpacity;
 
+// Inundation composite (SF Bay water layers). uComposite: 0 off, 1 level,
+// 2 depth. All bounds are (lonMin, lonMax, latMin, latMax) in radians.
+uniform int       uComposite;
+uniform sampler2D uWlLand;      // unit 3: water level, m MLLW, fully filled; nodes on bounds edges
+uniform vec4      uWlBounds;
+uniform sampler2D uDem;         // unit 4: ground, m NAVD88, NaN = none; pixels tile the bounds
+uniform vec4      uDemBounds;
+uniform int       uHasDem;
+uniform sampler2D uDatum;       // unit 5: RG = (NAVD88, MHHW) m above MLLW; nodes on bounds edges
+uniform vec4      uDatumBounds;
+uniform sampler2D uInunLut;     // unit 6: inundation colormap
+uniform vec2      uInunRange;   // ft
+uniform float     uInunStep;    // ft (0 = continuous)
+uniform float     uValueScale;  // m -> display units for the depth-mode bay value
+
 in  vec2 vMercator;
 out vec4 outColor;
 
@@ -106,11 +124,19 @@ vec2 unprojectUnitMercator(vec2 xy) {
   return vec2(lon, lat);
 }
 
-void main() {
-  vec2 lonLat = unprojectUnitMercator(vMercator);
-  vec2 uv = latlonToGrid(lonLat);
-  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+// Fraction of the way across bounds (0 at lonMin/latMin, 1 at lonMax/latMax).
+vec2 boundsFrac(vec2 lonLat, vec4 b) {
+  return (lonLat - b.xz) / (b.yw - b.xz);
+}
 
+// Texture coords for a grid whose nodes sit ON the bounds edges: node i is at
+// frac = i/(n-1), which is texel centre (i + 0.5)/n, so sampling is exact at nodes.
+vec2 nodeUV(vec2 frac, vec2 size) {
+  return (clamp(frac, 0.0, 1.0) * (size - 1.0) + 0.5) / size;
+}
+
+// Today's lat/lon path: banded uField through uLut, faded by the shoreline mask.
+void shadeField(vec2 uv) {
   float v = texture(uField, uv).r;
   if (isnan(v)) discard;
   // Discrete bands: snap to the nearest multiple of uStep (0 = continuous).
@@ -124,7 +150,76 @@ void main() {
   vec4 lut = texture(uLut, vec2(t, 0.5));
   outColor = vec4(lut.rgb, lut.a * uOpacity * mask);
 }
+
+// Ground height in m MLLW; false where there is no DEM coverage.
+bool sampleGround(vec2 lonLat, out float g) {
+  g = 0.0;
+  if (uHasDem == 0) return false;
+  vec2 f = boundsFrac(lonLat, uDemBounds);
+  if (f.x < 0.0 || f.x > 1.0 || f.y < 0.0 || f.y > 1.0) return false;
+  float dem = texture(uDem, f).r;   // linear filtering next to a gap gives NaN = no DEM
+  if (isnan(dem)) return false;
+  float navd88 = texture(uDatum, nodeUV(boundsFrac(lonLat, uDatumBounds), vec2(textureSize(uDatum, 0)))).r;
+  g = dem + navd88;                 // NAVD88 zero sits navd88 m above MLLW
+  return true;
+}
+
+void main() {
+  vec2 lonLat = unprojectUnitMercator(vMercator);
+  vec2 uv = latlonToGrid(lonLat);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) discard;
+
+  if (uComposite == 0) { shadeField(uv); return; }
+
+  // Composite. Same order of checks as classifyCell in
+  // src/bathymetry/inundation.ts; keep the two in step.
+  bool levelMode = uComposite == 1;
+  float g;
+  bool hasGround = sampleGround(lonLat, g);
+  // Water Level with no DEM here: exactly today's rendering.
+  if (levelMode && !hasGround) { shadeField(uv); return; }
+
+  float wl = texture(uWlLand, nodeUV(boundsFrac(lonLat, uWlBounds), vec2(textureSize(uWlLand, 0)))).r;
+  float mhhw = texture(uDatum, nodeUV(boundsFrac(lonLat, uDatumBounds), vec2(textureSize(uDatum, 0)))).g;
+  bool inPoly = waterMaskAlpha() > 0.5;
+
+  int cls;                                  // 0 dry, 1 bay, 2 inundated
+  if (inPoly) cls = 1;
+  else if (!hasGround) cls = 0;
+  else if (wl > g) cls = g < mhhw ? 1 : 2;  // NaN wl compares false -> dry
+  else cls = 0;
+
+  if (cls == 0) discard;
+
+  if (cls == 1) {
+    if (levelMode) { shadeField(uv); return; }
+    if (!hasGround) discard;                // Water Depth needs ground
+    float d = (wl - g) * uValueScale;
+    if (uStep > 0.0) d = round(d / uStep) * uStep;
+    float t = clamp((d - uValueRange.x) / max(1e-8, uValueRange.y - uValueRange.x), 0.0, 1.0);
+    vec4 lut = texture(uLut, vec2(t, 0.5));
+    outColor = vec4(lut.rgb, lut.a * uOpacity);
+    return;
+  }
+
+  // Inundated: flooding depth over ground, ft.
+  float ft = (wl - g) * 3.28084;
+  if (uInunStep > 0.0) ft = round(ft / uInunStep) * uInunStep;
+  float t = clamp((ft - uInunRange.x) / max(1e-8, uInunRange.y - uInunRange.x), 0.0, 1.0);
+  vec4 lut = texture(uInunLut, vec2(t, 0.5));
+  outColor = vec4(lut.rgb, lut.a * uOpacity); // not the shoreline mask: it is 0 on land
+}
 `;
+
+/** Inputs for the SF Bay inundation composite (see `setInundation`). */
+export interface InundationOptions {
+  mode: 'level' | 'depth';
+  /** Water level, m MLLW, fully filled (no NaN), nodes on the bounds edges. */
+  wlLand: { values: Float32Array; nx: number; ny: number; bounds: LatLonBounds };
+  datum: DatumGrid;
+  /** m → display units for the bay value: M_TO_FT for level, 1 for depth. */
+  valueScale: number;
+}
 
 export interface ScalarFieldLayerOptions {
   id?: string;
@@ -176,6 +271,20 @@ export class ScalarFieldLayer implements CustomLayerInterface {
   private fieldNx = 0;
   private fieldNy = 0;
 
+  // Inundation composite (lat/lon only). DEM and datum textures persist
+  // across forecast hours; only wlLand changes with the timeline.
+  private inunMode: 'level' | 'depth' | null = null;
+  private inunValueScale = 1;
+  private wlLandTex: FloatTexture | null = null;
+  private wlLandBounds: LatLonBounds | null = null;
+  private datumTex: FloatTexture | null = null;
+  private datumSource: DatumGrid | null = null;
+  private demTex: FloatTexture | null = null;
+  private demBounds: LatLonBounds | null = null;
+  private inunLutTex: FloatTexture | null = null;
+  private inunRange: [number, number] = [0, 6];
+  private inunStep = 0.25;
+
   private valueRange: [number, number] = [0, 1];
   private valueStep = 0;
   private opacity: number;
@@ -216,6 +325,7 @@ export class ScalarFieldLayer implements CustomLayerInterface {
     this.vao = gl.createVertexArray();
     this.vaoLatLon = gl.createVertexArray();
     this.lutTex = createColormapTexture(gl, colormap(this.cmapName));
+    this.inunLutTex = createColormapTexture(gl, colormap('inundation'));
   }
 
   /**
@@ -360,6 +470,68 @@ export class ScalarFieldLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  /**
+   * Turn the SF Bay inundation composite on (lat/lon fields only) or off
+   * (null = exactly the plain rendering). Re-call on every forecast hour with
+   * the new `wlLand`; the datum texture is re-uploaded only when `datum`
+   * is a different object.
+   */
+  setInundation(opts: InundationOptions | null): void {
+    const gl = this.gl;
+    if (!opts) {
+      this.inunMode = null;
+      if (gl && this.wlLandTex) gl.deleteTexture(this.wlLandTex.tex);
+      this.wlLandTex = null;
+      this.wlLandBounds = null;
+      this.map?.triggerRepaint();
+      return;
+    }
+    if (!gl) throw new Error('ScalarFieldLayer.setInundation called before onAdd');
+    const { wlLand, datum } = opts;
+    const wlTex = createScalarTexture(gl, wlLand.nx, wlLand.ny, wlLand.values);
+    if (this.wlLandTex) gl.deleteTexture(this.wlLandTex.tex);
+    this.wlLandTex = wlTex;
+    this.wlLandBounds = wlLand.bounds;
+    if (datum !== this.datumSource) {
+      const dTex = createVectorTexture(gl, datum.nx, datum.ny, datum.data);
+      if (this.datumTex) gl.deleteTexture(this.datumTex.tex);
+      this.datumTex = dTex;
+      this.datumSource = datum;
+    }
+    this.inunMode = opts.mode;
+    this.inunValueScale = opts.valueScale;
+    this.map?.triggerRepaint();
+  }
+
+  /**
+   * Ground elevation for the composite (m NAVD88, NaN = none). null or an
+   * empty mosaic means no DEM. The new texture is created before the old
+   * one is deleted, so the previous DEM stays drawable until replaced.
+   */
+  setDem(dem: DemMosaic | null): void {
+    const gl = this.gl;
+    if (!dem || dem.nx === 0 || dem.ny === 0) {
+      if (gl && this.demTex) gl.deleteTexture(this.demTex.tex);
+      this.demTex = null;
+      this.demBounds = null;
+      this.map?.triggerRepaint();
+      return;
+    }
+    if (!gl) throw new Error('ScalarFieldLayer.setDem called before onAdd');
+    const tex = createScalarTexture(gl, dem.nx, dem.ny, dem.values);
+    if (this.demTex) gl.deleteTexture(this.demTex.tex);
+    this.demTex = tex;
+    this.demBounds = dem.bounds;
+    this.map?.triggerRepaint();
+  }
+
+  /** Inundation colour range and band width, ft. */
+  setInundationRange(range: [number, number], step: number): void {
+    this.inunRange = range;
+    this.inunStep = step;
+    this.map?.triggerRepaint();
+  }
+
   setColormap(name: ColormapName): void {
     this.cmapName = name;
     if (this.gl && this.lutTex) {
@@ -480,6 +652,36 @@ export class ScalarFieldLayer implements CustomLayerInterface {
       gl.bindTexture(gl.TEXTURE_2D, maskTex);
       gl.uniform1i(this.uloc(prog,'uMask'), 2);
       gl.uniform1i(this.uloc(prog,'uUseMask'), maskTex ? 1 : 0);
+
+      // Inundation composite. Units 3–6 are always assigned (null when off)
+      // so no sampler aliases a unit holding a different texture.
+      const composite = this.inunMode !== null && this.wlLandTex && this.datumTex && this.inunLutTex;
+      gl.uniform1i(this.uloc(prog,'uComposite'), composite ? (this.inunMode === 'level' ? 1 : 2) : 0);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, composite ? this.wlLandTex!.tex : null);
+      gl.uniform1i(this.uloc(prog,'uWlLand'), 3);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, composite && this.demTex ? this.demTex.tex : null);
+      gl.uniform1i(this.uloc(prog,'uDem'), 4);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, composite ? this.datumTex!.tex : null);
+      gl.uniform1i(this.uloc(prog,'uDatum'), 5);
+      gl.activeTexture(gl.TEXTURE6);
+      gl.bindTexture(gl.TEXTURE_2D, composite ? this.inunLutTex!.tex : null);
+      gl.uniform1i(this.uloc(prog,'uInunLut'), 6);
+      if (composite) {
+        const rad = (b: LatLonBounds): [number, number, number, number] => {
+          const r = computeLatLonUniforms(b);
+          return [r.lonMin, r.lonMax, r.latMin, r.latMax];
+        };
+        gl.uniform4f(this.uloc(prog,'uWlBounds'), ...rad(this.wlLandBounds!));
+        gl.uniform4f(this.uloc(prog,'uDatumBounds'), ...rad(this.datumSource!.bounds));
+        gl.uniform1i(this.uloc(prog,'uHasDem'), this.demTex ? 1 : 0);
+        if (this.demBounds) gl.uniform4f(this.uloc(prog,'uDemBounds'), ...rad(this.demBounds));
+        gl.uniform2f(this.uloc(prog,'uInunRange'), this.inunRange[0], this.inunRange[1]);
+        gl.uniform1f(this.uloc(prog,'uInunStep'), this.inunStep);
+        gl.uniform1f(this.uloc(prog,'uValueScale'), this.inunValueScale);
+      }
     } else {
       const u = this.lcc!;
       gl.uniform1f(this.uloc(prog,'uLccN'), u.n);
@@ -507,8 +709,10 @@ export class ScalarFieldLayer implements CustomLayerInterface {
     gl.useProgram(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE3, gl.TEXTURE4, gl.TEXTURE5, gl.TEXTURE6]) {
+      gl.activeTexture(unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -521,6 +725,11 @@ export class ScalarFieldLayer implements CustomLayerInterface {
     this.waterMaskGLSource = null;
     if (this.fieldTex) gl.deleteTexture(this.fieldTex.tex);
     if (this.lutTex) gl.deleteTexture(this.lutTex.tex);
+    for (const t of [this.wlLandTex, this.datumTex, this.demTex, this.inunLutTex]) {
+      if (t) gl.deleteTexture(t.tex);
+    }
+    this.wlLandTex = this.datumTex = this.demTex = this.inunLutTex = null;
+    this.datumSource = null;
     if (this.vertexBuffer) gl.deleteBuffer(this.vertexBuffer);
     if (this.indexBuffer) gl.deleteBuffer(this.indexBuffer);
     if (this.vao) gl.deleteVertexArray(this.vao);
