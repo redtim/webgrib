@@ -53,8 +53,11 @@ export class WaterMask {
   readonly polygons: PolygonInfo[];
   readonly bbox: [number, number, number, number];
   readonly vertexCount: number;
+  /** One value per polygon (a GeoJSON property, e.g. basin spill height); 1 if none. */
+  readonly values: Float32Array;
 
-  private constructor(polygons: PolygonCoords[]) {
+  private constructor(polygons: PolygonCoords[], values?: number[]) {
+    this.values = Float32Array.from(values ?? polygons.map(() => 1));
     this.polygons = polygons.map((rings) => {
       const infos = rings.map((ring) => ({ ring, coarse: decimate(ring, COARSE_TOL_DEG), bbox: ringBbox(ring) }));
       const bbox = infos[0]?.bbox ?? [0, 0, 0, 0];
@@ -68,28 +71,43 @@ export class WaterMask {
   }
 
   /** Fetch and parse a GeoJSON Feature/FeatureCollection of (Multi)Polygons. */
-  static async load(url: string): Promise<WaterMask> {
+  static async load(url: string, valueProp?: string): Promise<WaterMask> {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`water mask fetch failed: ${resp.status} ${resp.statusText}`);
-    return WaterMask.fromGeoJSON(await resp.json());
+    return WaterMask.fromGeoJSON(await resp.json(), valueProp);
   }
 
-  static fromGeoJSON(json: unknown): WaterMask {
+  /**
+   * Parse (Multi)Polygons. With `valueProp`, each polygon takes that numeric
+   * property of its Feature as its value (see `values`, `valueAt`).
+   */
+  static fromGeoJSON(json: unknown, valueProp?: string): WaterMask {
     const polygons: PolygonCoords[] = [];
-    const visit = (g: unknown): void => {
+    const values: number[] = [];
+    const visit = (g: unknown, value: number): void => {
       if (!g || typeof g !== 'object') return;
-      const o = g as { type?: string; coordinates?: unknown; geometry?: unknown; features?: unknown[] };
+      const o = g as { type?: string; coordinates?: unknown; geometry?: unknown; features?: unknown[]; properties?: Record<string, unknown> };
       switch (o.type) {
-        case 'FeatureCollection': (o.features ?? []).forEach(visit); break;
-        case 'Feature': visit(o.geometry); break;
-        case 'Polygon': polygons.push(o.coordinates as PolygonCoords); break;
-        case 'MultiPolygon': (o.coordinates as PolygonCoords[]).forEach((p) => polygons.push(p)); break;
+        case 'FeatureCollection': (o.features ?? []).forEach((f) => visit(f, value)); break;
+        case 'Feature': {
+          const v = valueProp ? o.properties?.[valueProp] : undefined;
+          visit(o.geometry, typeof v === 'number' ? v : value);
+          break;
+        }
+        case 'Polygon': polygons.push(o.coordinates as PolygonCoords); values.push(value); break;
+        case 'MultiPolygon': (o.coordinates as PolygonCoords[]).forEach((p) => { polygons.push(p); values.push(value); }); break;
         default: break;
       }
     };
-    visit(json);
+    visit(json, 1);
     if (polygons.length === 0) throw new Error('water mask GeoJSON contains no polygons');
-    return new WaterMask(polygons);
+    return new WaterMask(polygons, values);
+  }
+
+  /** Value of the polygon containing a lon/lat point, or NaN if none does. */
+  valueAt(lon: number, lat: number): number {
+    const i = this.indexAt(lon, lat);
+    return i < 0 ? NaN : this.values[i]!;
   }
 
   /**
@@ -98,15 +116,20 @@ export class WaterMask {
    * `rasterizeScreen`.
    */
   contains(lon: number, lat: number): boolean {
-    for (const poly of this.polygons) {
+    return this.indexAt(lon, lat) >= 0;
+  }
+
+  private indexAt(lon: number, lat: number): number {
+    for (let i = 0; i < this.polygons.length; i++) {
+      const poly = this.polygons[i]!;
       if (!inBbox(poly.bbox, lon, lat)) continue;
       let inside = false;
       for (const r of poly.rings) {
         if (inBbox(r.bbox, lon, lat) && ringContains(r.ring, lon, lat)) inside = !inside;
       }
-      if (inside) return true;
+      if (inside) return i;
     }
-    return false;
+    return -1;
   }
 
   /**
@@ -160,14 +183,23 @@ export class WaterMask {
 
 const MASK_VS = /* glsl */ `#version 300 es
 in  vec2 aOffset;       // mercator offset from uOrigin (folded into uMatrix)
+in  float aValue;       // 1 for a plain mask; polygon value + offset for a value mask
 uniform mat4 uMatrix;
-void main() { gl_Position = uMatrix * vec4(aOffset, 0.0, 1.0); }
+flat out float vValue;
+void main() { vValue = aValue; gl_Position = uMatrix * vec4(aOffset, 0.0, 1.0); }
 `;
 const MASK_FS = /* glsl */ `#version 300 es
-precision mediump float;
+precision highp float;
+flat in float vValue;
 out vec4 outColor;
-void main() { outColor = vec4(1.0); }
+void main() { outColor = vec4(vValue); }
 `;
+
+/**
+ * A value mask (`WaterMaskGL` with `values: true`) stores polygon value +
+ * this offset in an R32F texture, so 0 still means "no polygon".
+ */
+export const MASK_VALUE_OFFSET = 100;
 
 /**
  * GLSL helper for consumers: samples the screen-space mask with a 3×3 box
@@ -195,6 +227,7 @@ export class WaterMaskGL {
   private program: WebGLProgram | null = null;
   private vao: WebGLVertexArrayObject | null = null;
   private vbo: WebGLBuffer | null = null;
+  private valueVbo: WebGLBuffer | null = null;
   private ibo: WebGLBuffer | null = null;
   private indexCount = 0;
   private origin: [number, number] = [0, 0];
@@ -204,8 +237,15 @@ export class WaterMaskGL {
   private texW = 0;
   private texH = 0;
 
-  constructor(private readonly gl: WebGL2RenderingContext, mask: WaterMask) {
+  private readonly valueMode: boolean;
+
+  /**
+   * `values: true` renders each polygon's value (+ MASK_VALUE_OFFSET) into an
+   * R32F target instead of 1 into R8; read it with texelFetch at gl_FragCoord.
+   */
+  constructor(private readonly gl: WebGL2RenderingContext, mask: WaterMask, opts: { values?: boolean } = {}) {
     const gl2 = gl;
+    this.valueMode = opts.values ?? false;
     this.program = buildProgram(gl2, MASK_VS, MASK_FS, 'waterMask');
 
     // Triangulate in float64 mercator relative to the mask's centre.
@@ -213,8 +253,11 @@ export class WaterMaskGL {
     this.origin = [c.x, c.y];
 
     const verts: number[] = [];
+    const vals: number[] = [];
     const indices: number[] = [];
-    for (const poly of mask.polygons) {
+    for (let p = 0; p < mask.polygons.length; p++) {
+      const poly = mask.polygons[p]!;
+      const value = this.valueMode ? mask.values[p]! + MASK_VALUE_OFFSET : 1;
       const flat: number[] = [];
       const holes: number[] = [];
       for (let r = 0; r < poly.rings.length; r++) {
@@ -231,6 +274,7 @@ export class WaterMaskGL {
       const tri = earcut(flat, holes.length ? holes : undefined, 2);
       for (let i = 0; i < tri.length; i++) indices.push(base + tri[i]!);
       for (let i = 0; i < flat.length; i++) verts.push(flat[i]!);
+      for (let i = 0; i < flat.length / 2; i++) vals.push(value);
     }
     this.indexCount = indices.length;
 
@@ -243,6 +287,12 @@ export class WaterMaskGL {
     const loc = gl2.getAttribLocation(this.program, 'aOffset');
     gl2.enableVertexAttribArray(loc);
     gl2.vertexAttribPointer(loc, 2, gl2.FLOAT, false, 0, 0);
+    this.valueVbo = gl2.createBuffer();
+    gl2.bindBuffer(gl2.ARRAY_BUFFER, this.valueVbo);
+    gl2.bufferData(gl2.ARRAY_BUFFER, new Float32Array(vals), gl2.STATIC_DRAW);
+    const vloc = gl2.getAttribLocation(this.program, 'aValue');
+    gl2.enableVertexAttribArray(vloc);
+    gl2.vertexAttribPointer(vloc, 1, gl2.FLOAT, false, 0, 0);
     gl2.bindBuffer(gl2.ELEMENT_ARRAY_BUFFER, this.ibo);
     gl2.bufferData(gl2.ELEMENT_ARRAY_BUFFER, new Uint32Array(indices), gl2.STATIC_DRAW);
     gl2.bindVertexArray(null);
@@ -313,10 +363,11 @@ export class WaterMaskGL {
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
     if (this.tex) gl.deleteTexture(this.tex);
     if (this.vbo) gl.deleteBuffer(this.vbo);
+    if (this.valueVbo) gl.deleteBuffer(this.valueVbo);
     if (this.ibo) gl.deleteBuffer(this.ibo);
     if (this.vao) gl.deleteVertexArray(this.vao);
     if (this.program) gl.deleteProgram(this.program);
-    this.fbo = null; this.tex = null; this.vbo = null; this.ibo = null; this.vao = null; this.program = null;
+    this.fbo = null; this.tex = null; this.vbo = null; this.valueVbo = null; this.ibo = null; this.vao = null; this.program = null;
   }
 
   private ensureTarget(w: number, h: number): void {
@@ -324,17 +375,22 @@ export class WaterMaskGL {
     if (this.tex && this.texW === w && this.texH === h) return;
     if (this.tex) gl.deleteTexture(this.tex);
     if (!this.fbo) this.fbo = gl.createFramebuffer();
+    const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
     this.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
-    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (this.valueMode) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, w, h, 0, gl.RED, gl.FLOAT, null);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+    gl.bindTexture(gl.TEXTURE_2D, prevTex);
     const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      console.warn(`mask render target incomplete (${this.valueMode ? 'R32F' : 'R8'}); ${this.valueMode ? 'levees will be ignored' : 'shoreline clip disabled'}`);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
     this.texW = w;
     this.texH = h;

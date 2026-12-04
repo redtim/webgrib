@@ -80,6 +80,22 @@ function ensureWaterMask(): Promise<WaterMask | null> {
 }
 
 /**
+ * Low ground cut off from the bay by levees, dikes and berms, each polygon
+ * carrying its spill height (m NAVD88) — see scripts/build-basins.py. Loaded
+ * once; without it every cell below the water level counts as reachable.
+ */
+let basinsPromise: Promise<WaterMask | null> | null = null;
+let inundationBasins: WaterMask | null = null;
+function ensureBasins(): Promise<WaterMask | null> {
+  if (!basinsPromise) {
+    basinsPromise = WaterMask.load(`${import.meta.env.BASE_URL}inundation/sfbay-basins.geojson`, 'spill')
+      .then((m) => { console.info(`basins loaded: ${m.polygons.length} polygons, ${m.vertexCount} vertices`); inundationBasins = m; return m; })
+      .catch((err: unknown) => { console.warn('basins unavailable, flooding ignores levees', err); return null; });
+  }
+  return basinsPromise;
+}
+
+/**
  * Passes of nearest-neighbour extrapolation applied to OFS fields before a
  * fine shoreline mask clips them. Four passes ≈ 1.1 km, comfortably past
  * the gap between the model's coarse coast and the real one.
@@ -127,7 +143,7 @@ const DEM_DEBOUNCE_MS = 250;
 const DEM_VIEW_PAD = 0.25;
 
 const INUNDATION_CAVEAT =
-  'Flooding shown wherever the forecast water level is above the ground. It does not yet check whether water can actually reach that ground (levees, berms).';
+  'Flooding shown where the forecast water level is above the ground and can reach it over the lowest levee or berm in the 3 m elevation data. Tide gates, culverts and pumps are not modeled.';
 
 /**
  * Particle motion for ocean currents. Currents peak around 1.5 m/s versus
@@ -929,7 +945,7 @@ async function main(): Promise<void> {
     demTimer = setTimeout(requestDemForView, DEM_DEBOUNCE_MS);
   });
 
-  type InundationSample = { cls: CellClass; wl: number; ground: number; inPolygon: boolean };
+  type InundationSample = { cls: CellClass; wl: number; ground: number; inPolygon: boolean; spill: number };
 
   /**
    * Classify a point the way the shader does: water level and ground in
@@ -943,8 +959,9 @@ async function main(): Promise<void> {
     const datum = sampleDatumGrid(inundation.datum, lng, lat);
     const ground = (demClient?.sampleGround(lng, lat) ?? NaN) + datum.navd88;
     const inPolygon = windLayer.isWaterAt(lng, lat);
-    const cls = classifyCell({ wl, ground, mhhw: datum.mhhw, inPolygon });
-    return { cls, wl, ground, inPolygon };
+    const spill = (inundationBasins?.valueAt(lng, lat) ?? NaN) + datum.navd88;
+    const cls = classifyCell({ wl, ground, mhhw: datum.mhhw, inPolygon, spill });
+    return { cls, wl, ground, inPolygon, spill };
   }
 
   /**
@@ -962,7 +979,13 @@ async function main(): Promise<void> {
       return [inspectRow('Flooding', `\u2248 ${over.toFixed(1)} ft of water above ground (ground ${(p.ground * M_TO_FT).toFixed(1)} ft MLLW)`)];
     }
     if (p.cls === 'dry') {
-      return Number.isNaN(p.ground) ? [] : [inspectRow('Ground', `${(p.ground * M_TO_FT).toFixed(1)} ft MLLW (dry)`)];
+      if (Number.isNaN(p.ground)) return [];
+      const rows = [inspectRow('Ground', `${(p.ground * M_TO_FT).toFixed(1)} ft MLLW (dry)`)];
+      // Below the water but cut off: say what protects it.
+      if (p.wl > p.ground && !Number.isNaN(p.spill)) {
+        rows.push(inspectRow('Protected', `behind a levee/berm until water tops ${(p.spill * M_TO_FT).toFixed(1)} ft MLLW`));
+      }
+      return rows;
     }
     if (inundation.mode === 'depth') {
       if (Number.isNaN(p.ground)) return [];
@@ -1248,8 +1271,9 @@ async function main(): Promise<void> {
     const { cycle, date, fhour } = ofsSchedule(timeline.validDate());
 
     // MLLW in feet, the datum and unit the NOAA station markers use.
-    const [rawField, waterMask] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask()]);
+    const [rawField, waterMask, basins] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask(), ensureBasins()]);
     if (isStale()) return;
+    scalarLayer.setBasins(basins);
     // Datums only feed the flooding composite: without them the layer is
     // exactly today's water level.
     const datum = await ensureDatumGrid(rawField.bounds).catch((err: unknown) => {
@@ -1330,8 +1354,9 @@ async function main(): Promise<void> {
 
     const { cycle, date, fhour } = ofsSchedule(timeline.validDate());
 
-    const [raw, waterMask] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask()]);
+    const [raw, waterMask, basins] = await Promise.all([fetchSfbofsWaterLevel(cycle, date, fhour, 'mllw'), ensureWaterMask(), ensureBasins()]);
     if (isStale()) return;
+    scalarLayer.setBasins(basins);
     const datum = await ensureDatumGrid(raw.bounds);
     if (isStale()) return;
     scalarLayer.setWaterMask(waterMask);

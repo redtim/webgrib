@@ -79,7 +79,9 @@ No server-side processing is required. All GRIB2 decoding, projection math, and 
 5. Bay pixels show the layer's own value: Water Level shows ft MLLW as before; Water Depth shows `wl − ground` (m) from the 3 m DEM and is blank until the DEM window arrives. Where there is no DEM (the Delta east of 121.75 W) Water Level renders exactly as it did without the composite
 6. Changing the forecast hour re-fetches only the water level; the DEM and datum textures are reused
 
-The comparison is a pure "bathtub" check: flooding is shown wherever the forecast water level is above the ground. It does not yet check whether water can actually reach that ground (levees, berms), so diked low ground such as Foster City, Alviso and the salt ponds can show as flooded.
+Flooding is shown where the forecast water level is above the ground **and** the bay can reach that ground. Reachability comes from `public/inundation/sfbay-basins.geojson`, built by `scripts/build-basins.py`: for every low basin cut off from the bay by a levee, dike or berm, it stores the spill height (m NAVD88), the lowest crest on any path from the bay, computed by morphological reconstruction over the 6 m CUDEM overview seeded from the shoreline water polygon. A cell in a basin floods only once the water level tops that spill height; the inspect popup reports "Protected … until water tops X ft MLLW".
+
+Limits: tide gates, culverts and pumps are invisible to the DEM, so a gated channel counts as open (Foster City's low point is a ~2.1 m NAVD88 berm on the Seal Slough / Marina Lagoon side). Water is treated as unlimited (a brief overtop floods the whole basin to the water level). Basins smaller than ~2000 m² are ignored.
 
 ---
 

@@ -35,7 +35,7 @@ import {
   LATLON_GLSL, computeLatLonUniforms, lonLatToGridUVLatLon, latLonBoundsToMercator,
   type LatLonBounds, type LatLonUniforms,
 } from '../projections/latlon.js';
-import { WATER_MASK_GLSL, WaterMask, WaterMaskGL } from './waterMask.js';
+import { MASK_VALUE_OFFSET, WATER_MASK_GLSL, WaterMask, WaterMaskGL } from './waterMask.js';
 import type { DemMosaic } from '../../bathymetry/demClient.js';
 import type { DatumGrid } from '../../tides/datumField.js';
 
@@ -113,6 +113,8 @@ uniform sampler2D uInunLut;     // unit 6: inundation colormap
 uniform vec2      uInunRange;   // ft
 uniform float     uInunStep;    // ft (0 = continuous)
 uniform float     uValueScale;  // m -> display units of uField (bay value from wlLand)
+uniform sampler2D uBasin;       // unit 7: screen-space basin spill (m NAVD88) + offset; 0 = no basin
+uniform int       uUseBasin;
 
 in  vec2 vMercator;
 out vec4 outColor;
@@ -177,6 +179,17 @@ bool sampleGround(vec2 lonLat, out float g) {
   return true;
 }
 
+// Spill height (m NAVD88) of the cut-off basin under this pixel, if any:
+// the water level at which the open bay first reaches it.
+bool basinSpill(out float spillNavd88) {
+  spillNavd88 = 0.0;
+  if (uUseBasin == 0) return false;
+  float v = texelFetch(uBasin, ivec2(gl_FragCoord.xy), 0).r;
+  if (v <= 0.0) return false;
+  spillNavd88 = v - ${MASK_VALUE_OFFSET.toFixed(1)};
+  return true;
+}
+
 void main() {
   vec2 lonLat = unprojectUnitMercator(vMercator);
   vec2 uv = latlonToGrid(lonLat);
@@ -193,13 +206,17 @@ void main() {
   if (levelMode && !hasGround) { shadeField(uv); return; }
 
   float wl = texture(uWlLand, nodeUV(boundsFrac(lonLat, uWlBounds), vec2(textureSize(uWlLand, 0)))).r;
-  float mhhw = texture(uDatum, nodeUV(boundsFrac(lonLat, uDatumBounds), vec2(textureSize(uDatum, 0)))).g;
+  vec2 datum = texture(uDatum, nodeUV(boundsFrac(lonLat, uDatumBounds), vec2(textureSize(uDatum, 0)))).rg;
+  float mhhw = datum.g;
   bool inPoly = waterMaskAlpha() > 0.5;
+  // Reachable: in no cut-off basin, or water above the basin's spill height.
+  float spillNavd88;
+  bool reachable = !basinSpill(spillNavd88) || wl > spillNavd88 + datum.r;
 
   int cls;                                  // 0 dry, 1 bay, 2 inundated
   if (inPoly) cls = 1;
   else if (!hasGround) cls = 0;
-  else if (wl > g) cls = g < mhhw ? 1 : 2;  // NaN wl compares false -> dry
+  else if (wl > g && reachable) cls = g < mhhw ? 1 : 2;  // NaN wl compares false -> dry
   else cls = 0;
 
   if (cls == 0) discard;
@@ -281,6 +298,11 @@ export class ScalarFieldLayer implements CustomLayerInterface {
   private waterMask: WaterMask | null = null;
   private waterMaskGL: WaterMaskGL | null = null;
   private waterMaskGLSource: WaterMask | null = null;
+  // Cut-off basins (polygon value = spill height, m NAVD88) for the
+  // inundation composite's reachability check.
+  private basins: WaterMask | null = null;
+  private basinGL: WaterMaskGL | null = null;
+  private basinGLSource: WaterMask | null = null;
 
   // Retain the decoded field on the CPU so we can sample it in click
   // handlers without a GPU readback. ~8 MB for HRRR CONUS (1799×1059 × 4 B) —
@@ -489,6 +511,15 @@ export class ScalarFieldLayer implements CustomLayerInterface {
   }
 
   /**
+   * Basins cut off from the bay (polygon values = spill height, m NAVD88),
+   * used by the inundation composite. null = treat all low ground as reachable.
+   */
+  setBasins(basins: WaterMask | null): void {
+    this.basins = basins;
+    this.map?.triggerRepaint();
+  }
+
+  /**
    * Turn the SF Bay inundation composite on (lat/lon fields only) or off
    * (null = exactly the plain rendering). Re-call on every forecast hour with
    * the new `wlLand`; the datum texture is re-uploaded only when `datum`
@@ -666,6 +697,20 @@ export class ScalarFieldLayer implements CustomLayerInterface {
         gl.useProgram(prog);
         gl.bindVertexArray(vao);
       }
+      // Basin spill heights, rendered the same way. Done before any sampler
+      // unit is bound: the offscreen pass can touch the active unit's binding.
+      const composite = this.inunMode !== null && this.wlLandTex && this.datumTex && this.inunLutTex;
+      let basinTex: WebGLTexture | null = null;
+      if (composite && this.basins) {
+        if (!this.basinGL || this.basinGLSource !== this.basins) {
+          this.basinGL?.dispose();
+          this.basinGL = new WaterMaskGL(gl, this.basins, { values: true });
+          this.basinGLSource = this.basins;
+        }
+        basinTex = this.basinGL.render(matrix);
+        gl.useProgram(prog);
+        gl.bindVertexArray(vao);
+      }
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, maskTex);
       gl.uniform1i(this.uloc(prog,'uMask'), 2);
@@ -673,7 +718,6 @@ export class ScalarFieldLayer implements CustomLayerInterface {
 
       // Inundation composite. Units 3–6 are always assigned (null when off)
       // so no sampler aliases a unit holding a different texture.
-      const composite = this.inunMode !== null && this.wlLandTex && this.datumTex && this.inunLutTex;
       gl.uniform1i(this.uloc(prog,'uComposite'), composite ? (this.inunMode === 'level' ? 1 : 2) : 0);
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, composite ? this.wlLandTex!.tex : null);
@@ -687,6 +731,10 @@ export class ScalarFieldLayer implements CustomLayerInterface {
       gl.activeTexture(gl.TEXTURE6);
       gl.bindTexture(gl.TEXTURE_2D, composite ? this.inunLutTex!.tex : null);
       gl.uniform1i(this.uloc(prog,'uInunLut'), 6);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, basinTex);
+      gl.uniform1i(this.uloc(prog,'uBasin'), 7);
+      gl.uniform1i(this.uloc(prog,'uUseBasin'), basinTex ? 1 : 0);
       if (composite) {
         const rad = (b: LatLonBounds): [number, number, number, number] => {
           const r = computeLatLonUniforms(b);
@@ -727,7 +775,7 @@ export class ScalarFieldLayer implements CustomLayerInterface {
     gl.useProgram(null);
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
-    for (const unit of [gl.TEXTURE2, gl.TEXTURE3, gl.TEXTURE4, gl.TEXTURE5, gl.TEXTURE6]) {
+    for (const unit of [gl.TEXTURE2, gl.TEXTURE3, gl.TEXTURE4, gl.TEXTURE5, gl.TEXTURE6, gl.TEXTURE7]) {
       gl.activeTexture(unit);
       gl.bindTexture(gl.TEXTURE_2D, null);
     }
@@ -741,6 +789,9 @@ export class ScalarFieldLayer implements CustomLayerInterface {
     this.waterMaskGL?.dispose();
     this.waterMaskGL = null;
     this.waterMaskGLSource = null;
+    this.basinGL?.dispose();
+    this.basinGL = null;
+    this.basinGLSource = null;
     if (this.fieldTex) gl.deleteTexture(this.fieldTex.tex);
     if (this.lutTex) gl.deleteTexture(this.lutTex.tex);
     for (const t of [this.wlLandTex, this.datumTex, this.demTex, this.inunLutTex]) {
