@@ -387,3 +387,32 @@ test('a drag does not settle the view until it ends', async () => {
   radar.selectRange(rangeOf(list), true);
   assert.equal(fake.settled.length, 1);
 });
+
+test('switching to live during a day listing leaves no day message', async () => {
+  const fake = fakeDeps();
+  const radar = new RadarController(fake.deps, liveView());
+  radar.start();
+  radar.setMode('archive');
+  radar.setMode('live');
+  assert.equal(radar.snapshot().day.message, '');
+  await answerDay(fake, files(5));
+  assert.equal(radar.snapshot().day.message, '');
+});
+
+test('an empty past day says nothing once the view is live again', async () => {
+  const { radar } = await past([]);
+  radar.setMode('live');
+  assert.equal(radar.snapshot().day.message, '');
+});
+
+test('a day listing that fails after switching to live is not reported', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const fake = fakeDeps();
+  const radar = new RadarController(fake.deps, pastView());
+  radar.start();
+  radar.setMode('live');
+  fake.days[0]!.reject(new Error('nope'));
+  await flush();
+  assert.equal(radar.snapshot().day.message, '');
+  assert.equal(radar.snapshot().day.failed, false);
+});

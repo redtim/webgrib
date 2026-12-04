@@ -198,6 +198,11 @@ export class RadarController {
     if (mode === this.view.mode) return;
     this.view.mode = mode;
     this.clearFrames();
+    if (mode === 'live') {
+      // The past day's listing, and anything it had to say, is not about live radar.
+      this.dayRequests();
+      this.day = emptyDay();
+    }
     this.settle();
     this.enterMode();
     this.emit();
