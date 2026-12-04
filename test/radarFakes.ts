@@ -10,9 +10,10 @@ export const NOW = new Date('2026-12-03T18:00:00Z');
 export const key = (site: string, hhmmss: string, ymd = '20261203') =>
   `${ymd.slice(0, 4)}/${ymd.slice(4, 6)}/${ymd.slice(6)}/${site}/${site}${ymd}_${hhmmss}_V06`;
 
-/** `count` keys, oldest first, one minute apart from 17:00 UTC. */
+/** `count` keys, oldest first, one minute apart from 01:00 UTC. */
 export const keys = (site: string, count: number) =>
-  Array.from({ length: count }, (_, i) => key(site, `17${String(i).padStart(2, '0')}00`));
+  Array.from({ length: count }, (_, i) =>
+    key(site, new Date(Date.UTC(2026, 11, 3, 1, i)).toISOString().slice(11, 19).replaceAll(':', '')));
 
 export const scan = (k: string): Scan => ({ key: k, site: k.split('/')[3]! }) as Scan;
 

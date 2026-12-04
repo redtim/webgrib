@@ -1,10 +1,12 @@
 /**
- * What the radar viewers do, without their controls: the live loop, playback and
- * the 60 s refresh. Pages draw their own controls from its snapshots. It touches
+ * What the radar viewers do, without their controls: the live loop, past days and
+ * ranges, playback and the 60 s refresh. Pages draw their own controls from its snapshots. It touches
  * no page or map; everything outside is handed to it.
  */
 
-import { latestOnly, type Range, type ViewState } from './archive.js';
+import {
+  dateOf, dayBounds, estimateLoad, latestOnly, MIN_DATE, scansBetween, utcFolders, type Range, type ViewState, type Zone,
+} from './archive.js';
 import type { ProductId } from './colors.js';
 import { outcomeMessage, type LoadOutcome, type ScanLoader } from './loader.js';
 import { FrameLoop, frameDelay } from './loop.js';
@@ -59,6 +61,8 @@ export interface RadarDeps {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+const sameRange = (a: Range | null, b: Range | null) => a !== null && b !== null && a.from === b.from && a.to === b.to;
+
 const emptyDay = (): DayListing => ({ scans: [], bounds: [0, 1], message: '', failed: false });
 
 export class RadarController {
@@ -81,7 +85,12 @@ export class RadarController {
   private day = emptyDay();
   private sites: string[] = [];
   private loopLength = 10;
+  /** The range that last loaded completely, which may be reloaded unasked. */
   private loadedRange: Range | null = null;
+  private started = false;
+  /** Whether the latest listing was to load a chosen range, for Retry. */
+  private listingAutoLoads = false;
+  private readonly dayRequests = latestOnly();
   private readonly siteRequests = latestOnly();
   private readonly listeners = new Set<(snapshot: RadarSnapshot) => void>();
 
@@ -117,11 +126,17 @@ export class RadarController {
     };
   }
 
-  start(): void {
+  /**
+   * `autoLoad` loads the view's range, as for a shared link. It counts only the
+   * first time; later starts reload just a range that had loaded completely.
+   */
+  start({ autoLoad = false } = {}): void {
     if (this.active) return;
     this.active = true;
+    const load = this.started ? sameRange(this.loadedRange, this.view.range) : autoLoad;
+    this.started = true;
     this.scheduleRefresh();
-    this.enterMode();
+    this.enterMode({ autoLoad: load });
     this.emit();
   }
 
@@ -130,6 +145,7 @@ export class RadarController {
     this.active = false;
     this.deps.clearTimeout(this.refreshTimer);
     this.siteRequests();
+    this.dayRequests();
     this.sites = [];
     this.day = emptyDay();
     this.clearFrames();
@@ -169,11 +185,79 @@ export class RadarController {
 
   setSite(site: string): void {
     this.view.site = site;
+    this.loadedRange = null;
     const keepPlaying = this.playing && this.view.mode === 'live';
     this.clearFrames();
     if (keepPlaying) this.setPlaying(true);
     this.settle();
-    void this.refresh();
+    if (this.view.mode === 'live') void this.refresh();
+    else void this.openDay();
+  }
+
+  setMode(mode: ViewState['mode']): void {
+    if (mode === this.view.mode) return;
+    this.view.mode = mode;
+    this.clearFrames();
+    this.settle();
+    this.enterMode();
+    this.emit();
+  }
+
+  setDate(date: string): void {
+    const today = dateOf(this.deps.now().getTime(), this.view.zone);
+    this.view.date = date < MIN_DATE ? MIN_DATE : date > today ? today : date;
+    this.view.range = null;
+    this.clearFrames();
+    this.settle();
+    void this.openDay();
+  }
+
+  setZone(zone: Zone): void {
+    const { view } = this;
+    if (zone === view.zone) return;
+    view.zone = zone;
+    // Keep the chosen scans in view by following the range to its new date.
+    if (view.range) view.date = dateOf(view.range.from, zone);
+    const today = dateOf(this.deps.now().getTime(), zone);
+    if (view.date > today) view.date = today;
+    this.settle();
+    this.emit();
+    void this.openDay();
+  }
+
+  /** `final` is false while a drag is still moving. */
+  selectRange(range: Range, final: boolean): void {
+    this.view.range = range;
+    this.emit();
+    if (final) this.settle();
+  }
+
+  /** Load every scan in the selected range, reusing any already held. */
+  async loadRange(): Promise<void> {
+    const range = this.view.range;
+    const keys = scansBetween(this.day.scans, range).map((s) => s.key);
+    if (keys.length === 0) return;
+    this.abandonLoads();
+    this.loadedRange = null;
+    const mine = this.generation;
+    let skipped = 0;
+    // Oldest first, so playback can start at the beginning while the rest arrives.
+    const queue = this.setWindow(keys).reverse();
+    const outcome = await this.loadScans(queue, () => skipped++);
+    if (mine !== this.generation) return;
+    if (outcome === 'done') this.loadedRange = range;
+    this.problem = outcomeMessage(outcome, this.loop.frames.length, keys.length, skipped);
+    this.loading = 0;
+    this.emit();
+  }
+
+  /** Stop loading, keeping what has arrived. */
+  cancelLoad(): void {
+    this.deps.loader.cancel();
+  }
+
+  retryDay(): void {
+    void this.openDay({ autoLoad: this.listingAutoLoads });
   }
 
   setProduct(product: ProductId): void {
@@ -308,10 +392,44 @@ export class RadarController {
   }
 
   /** Start loading the data for the current mode. */
-  private enterMode(): void {
+  private enterMode({ autoLoad = false } = {}): void {
     if (this.view.mode === 'live') {
       void this.fillLiveSites();
       void this.refresh();
+    } else {
+      void this.openDay({ autoLoad });
+    }
+  }
+
+  /** List the chosen radar's day, then optionally load the chosen range. */
+  private async openDay({ autoLoad = false } = {}): Promise<void> {
+    if (!this.active) return;
+    const isCurrent = this.dayRequests();
+    this.listingAutoLoads = autoLoad;
+    const { site, date, zone, range } = this.view;
+    let [start, end] = dayBounds(date, zone);
+    // A shared bookmark's range may reach past this viewer's day.
+    if (range && range.from <= range.to) [start, end] = [Math.min(start, range.from), Math.max(end, range.to + 1)];
+    this.day = { scans: [], bounds: [start, end], message: 'Listing scans…', failed: false };
+    this.emit();
+    try {
+      const folders = utcFolders(start, end);
+      const [listed, sites] = await Promise.all([this.deps.listScans(site, folders), this.deps.listSitesOn(folders)]);
+      if (!isCurrent() || this.view.mode !== 'archive') return;
+      const scans = listed.filter((s) => s.time >= start && s.time < end);
+      this.sites = sites;
+      this.day = { scans, bounds: [start, end], message: scans.length ? '' : `${site} has no files on this date`, failed: false };
+      this.emit();
+      if (autoLoad && this.view.range) {
+        const chosen = scansBetween(scans, this.view.range);
+        // A large range waits for the viewer to press Load.
+        if (chosen.length > 0 && !estimateLoad(chosen).large) void this.loadRange();
+      }
+    } catch (error) {
+      console.error(error);
+      if (!isCurrent()) return;
+      this.day = { ...this.day, message: `Could not list this day: ${messageOf(error)}`, failed: true };
+      this.emit();
     }
   }
 }
