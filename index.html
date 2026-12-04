@@ -433,6 +433,142 @@
         color: var(--glyph-color, #fff);
       }
 
+      .easy-rail-item[hidden], .easy-rail-header[hidden] { display: none; }
+      .easy-rail-item:disabled, .easy-rail-item:disabled:hover {
+        background: rgba(22, 27, 34, 0.6); color: #8b949e; border: 1px dashed #484f58; cursor: default;
+      }
+      .easy-rail-item:disabled .easy-rail-swatch { opacity: 0.35; }
+      .easy-rail-more { min-height: 36px; padding: 6px 14px; margin-bottom: 0; }
+      /* The list ends 12px above the radar bar, which sits 24px up. */
+      :root.radar-on[data-mode="easy"] #easy-rail { max-height: calc(100vh - 52px - var(--radar-bar-h, 70px) - 36px); }
+
+      /* Forecast radar's thumbnail carries a clock, to tell it from observed radar */
+      .easy-rail-swatch { position: relative; }
+      .easy-rail-badge {
+        position: absolute; right: -4px; bottom: -4px; display: inline-flex;
+        padding: 1px; border-radius: 50%; background: #161b22; color: #e6edf3;
+      }
+
+      /* ---- observed radar card (inside the easy card) ---- */
+      .radar-card { margin-top: 2px; font-size: 12px; }
+      .radar-card[hidden] { display: none; }
+      .radar-card select, .radar-products button {
+        background: #161b22; color: #e6edf3; border: 1px solid #30363d;
+        font: inherit; padding: 4px 8px; cursor: pointer;
+      }
+      .radar-card select { width: 100%; border-radius: 6px; }
+      .radar-products { display: flex; margin-top: 6px; }
+      .radar-products button { flex: 1; }
+      .radar-products button:first-child { border-radius: 6px 0 0 6px; }
+      .radar-products button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
+      .radar-products button[aria-pressed="true"] { background: #1f6feb; border-color: #388bfd; color: #fff; }
+      .radar-scale { display: block; width: 100%; height: 10px; margin-top: 10px; border-radius: 3px; }
+      .radar-ends { display: flex; justify-content: space-between; color: #8b949e; font-size: 11px; margin-top: 3px; }
+      .radar-folded { display: flex; align-items: center; gap: 5px; color: #8b949e; font-size: 11px; }
+      .radar-folded[hidden] { display: none; }
+      .radar-folded i { width: 10px; height: 10px; border-radius: 2px; }
+      :root.radar-on #easy-legend { display: none; }
+      #easy-status { white-space: pre-line; }
+
+      /* ---- radar time bar, where the forecast timeline sits ---- */
+      :root.radar-on #timeline-bar { display: none; }
+      #radar-bar {
+        position: absolute; bottom: 10vh; z-index: 10; box-sizing: border-box;
+        left: calc(var(--panel-width) + (100vw - var(--panel-width)) / 2);
+        transform: translateX(-50%); transition: left 0.2s ease;
+        width: min(1100px, calc(100vw - var(--panel-width) - 24px));
+        background: rgba(22, 27, 34, 0.92); color: #e6edf3;
+        border: 1px solid #30363d; border-radius: 8px; padding: 10px 16px;
+        font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+        box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+      }
+      #radar-bar[hidden], #radar-bar [hidden] { display: none; }
+      #timeline-bar.panel-hidden ~ #radar-bar { left: 50%; }
+      :root[data-mode="easy"] #radar-bar {
+        bottom: 24px; border: none; border-radius: 12px;
+        font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      .radar-bar-row { display: flex; align-items: center; gap: 14px; }
+      #radar-bar button, #radar-bar select {
+        background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 999px;
+        font: inherit; padding: 6px 14px; cursor: pointer;
+      }
+      #radar-bar button:disabled { opacity: 0.5; cursor: default; }
+      .radar-segment { display: flex; flex-shrink: 0; }
+      #radar-bar .radar-segment button:first-child { border-radius: 999px 0 0 999px; }
+      #radar-bar .radar-segment button:last-child { border-radius: 0 999px 999px 0; border-left: none; }
+      #radar-bar .radar-segment button[aria-pressed="true"] { background: #1f6feb; border-color: #388bfd; color: #fff; }
+      #radar-bar .radar-play { width: 44px; padding-left: 0; padding-right: 0; flex-shrink: 0; }
+      .radar-slider { flex: 1; min-width: 0; }
+      .radar-track { position: relative; height: 22px; margin: 0 8px; cursor: pointer; touch-action: none; }
+      .radar-rail { position: absolute; left: 0; right: 0; top: 10px; height: 2px; background: #484f58; }
+      .radar-ticks { position: absolute; inset: 0; }
+      .radar-ticks i { position: absolute; top: 4px; width: 2px; height: 14px; margin-left: -1px; background: #58a6ff; }
+      .radar-ticks i.pending { background: #6e7681; opacity: 0.6; }
+      .radar-thumb {
+        position: absolute; top: 4px; width: 8px; height: 8px; margin-left: -7px; border-radius: 50%;
+        background: #fff; border: 3px solid #1f6feb; pointer-events: none;
+      }
+      .radar-bar-ends { display: flex; justify-content: space-between; color: #8b949e; font-size: 11px; min-height: 14px; }
+      .radar-when { min-width: 190px; text-align: right; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+      .radar-when-main { font-weight: 600; font-size: 14px; white-space: nowrap; }
+      .radar-when-sub { color: #8b949e; font-size: 11px; white-space: nowrap; }
+      #radar-bar.past .radar-when-main { color: #e3b341; }
+
+      /* ---- observed radar in the expert panel ---- */
+      .radar-panel { border-top: 1px solid #30363d; padding-top: 6px; }
+      .radar-panel[hidden] { display: none; }
+      .radar-header { display: flex; align-items: baseline; gap: 8px; }
+      .radar-header strong { font-size: 13px; }
+      .radar-subtitle { color: #7ee787; font-size: 11px; }
+      .radar-panel .radar-scale { margin-top: 6px; }
+      .radar-panel .level-slider-title { margin-top: 8px; }
+      .radar-panel select { background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 3px; font: inherit; padding: 4px; }
+      .radar-product-list { display: flex; flex-direction: column; gap: 1px; }
+      .radar-status { color: #ff7b72; font-size: 11px; white-space: pre-line; margin-top: 6px; }
+      .radar-status:empty { display: none; }
+      .radar-note { display: none; color: #8b949e; font-size: 11px; margin-top: 6px; }
+      #panel label[data-note]:not([data-note=""])::after {
+        content: attr(data-note);
+        margin-left: auto;
+        color: #d29922;
+        font-size: 9px;
+        white-space: nowrap;
+      }
+      :root.radar-on .radar-note { display: block; }
+      /* The forecast's own heading, legend, levels and members make no sense over radar. */
+      :root.radar-on #panel-header,
+      :root.radar-on #panel .legend,
+      :root.radar-on .level-slider,
+      :root.radar-on .gefs-member { display: none !important; }
+      #panel label:has(input:disabled) { opacity: 0.5; cursor: default; }
+
+      /* ---- choosing a past day and range, inside the radar bar ---- */
+      .radar-choose { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #30363d; }
+      .radar-day { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+      #radar-bar input {
+        background: #161b22; color: #e6edf3; color-scheme: dark; border: 1px solid #30363d;
+        border-radius: 999px; font: inherit; padding: 5px 10px;
+      }
+      #radar-bar input[type="date"] { color: #e3b341; font-weight: 600; }
+      .radar-activity { margin-left: auto; color: #8b949e; font-size: 11px; }
+      #radar-bar [data-archive="timeline"] { margin: 0 6px; }
+      #radar-bar .track { position: relative; height: 46px; touch-action: none; cursor: crosshair; border-bottom: 1px solid #30363d; }
+      #radar-bar .track canvas { display: block; width: 100%; height: 46px; pointer-events: none; }
+      #radar-bar .selection { position: absolute; top: 0; bottom: 0; pointer-events: none; background: rgba(56, 139, 253, 0.18); }
+      #radar-bar .handle { position: absolute; top: -4px; bottom: -4px; width: 12px; margin-left: -6px; cursor: ew-resize; touch-action: none; }
+      #radar-bar .handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 4px; border-radius: 2px; background: #58a6ff; }
+      #radar-bar .handle:focus-visible { outline: 2px solid #e6edf3; border-radius: 3px; }
+      #radar-bar .ticks { position: relative; height: 14px; color: #8b949e; font-size: 10px; }
+      #radar-bar .ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
+      #radar-bar .ticks span:first-child { transform: none; }
+      .radar-range { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; }
+      .radar-range label { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+      .radar-summary { flex: 1 1 160px; line-height: 1.4; }
+      .radar-summary.warning { color: #e3b341; }
+      #radar-bar .radar-load { min-width: 96px; background: #1f6feb; border-color: #388bfd; color: #fff; }
+      #radar-bar .radar-action { flex-shrink: 0; }
+
       /* Easy-mode timeline: no model run controls, larger touch targets */
       :root[data-mode="easy"] .timeline-run { display: none; }
       :root[data-mode="easy"] #timeline-bar {
@@ -461,6 +597,7 @@
     <div id="easy-card">
       <div id="easy-title"></div>
       <div id="easy-legend"></div>
+      <div id="easy-radar" class="radar-card" hidden></div>
       <label id="easy-opacity-row">Opacity
         <input type="range" id="easy-opacity" min="0.2" max="1" step="0.05" />
       </label>
@@ -469,6 +606,7 @@
     <div id="easy-rail"></div>
     <button id="mode-toggle"></button>
     <div id="timeline-bar"></div>
+    <div id="radar-bar" hidden></div>
     <div id="map"></div>
     <script type="module" src="/src/demo/main.ts"></script>
   </body>

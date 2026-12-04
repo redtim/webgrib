@@ -29,11 +29,12 @@ interface EasyLayer {
 
 /** Curated fill layers, in display order. Everything else is expert-only. */
 export const EASY_LAYERS: EasyLayer[] = [
+  // First, so it sits with the observed Radar item that precedes it.
+  { id: 'refc', label: 'Forecast radar', group: 'Weather' },
   { id: 'wind', label: 'Wind', group: 'Weather' },
   { id: 'gust', label: 'Gusts', group: 'Weather' },
   { id: 'temperature', label: 'Temperature', group: 'Weather' },
   { id: 'prate', label: 'Rain', group: 'Weather' },
-  { id: 'refc', label: 'Radar', group: 'Weather' },
   { id: 'cloud-cover', label: 'Clouds', group: 'Weather' },
   { id: 'snod', label: 'Snow depth', group: 'Weather' },
   { id: 'vis', label: 'Visibility', group: 'Weather' },
@@ -78,6 +79,17 @@ function iconBackground(id: string, fallback: string): string {
   return url ? `url("${url}") center / cover no-repeat` : fallback;
 }
 
+const RADAR_ICON_BACKGROUND = 'radial-gradient(circle, #123524 0%, #0b1d16 100%)';
+
+const SWEEP_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#7ee787" stroke-width="1.4">'
+  + '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/>'
+  + '<path d="M12 12 18.4 5.6A9 9 0 0 1 21 12Z" fill="#7ee787" fill-opacity="0.45" stroke="none"/>'
+  + '<path d="M12 12 18.4 5.6" stroke-linecap="round"/></svg>';
+
+const CLOCK_BADGE = '<span class="easy-rail-badge"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" '
+  + 'stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6" cy="6" r="4.6"/>'
+  + '<path d="M6 3.4V6l1.8 1.1"/></svg></span>';
+
 /** CSS gradient previewing a variable's colormap, used as its rail icon. */
 function swatchGradient(variable: CatalogVariable): string {
   const rgba = colormap(variable.colormap ?? 'wind');
@@ -92,6 +104,8 @@ function swatchGradient(variable: CatalogVariable): string {
 
 export interface EasyUIOptions {
   onSelect: (variable: CatalogVariable) => void;
+  /** Observed radar, which is not a catalog variable. */
+  onRadar: () => void;
   onOverlay: (id: string, visible: boolean) => void;
   onModeChange: (mode: UiMode) => void;
 }
@@ -102,8 +116,12 @@ export class EasyUI {
   private card: HTMLElement;
   private title: HTMLElement;
   private modeBtn: HTMLButtonElement;
-  private overlayItems = new Map<string, HTMLElement>();
+  private overlayItems = new Map<string, HTMLButtonElement>();
   private items = new Map<string, HTMLElement>();
+  private radarItem = railItem('Radar', RADAR_ICON_BACKGROUND);
+  /** Each group heading with the items under it. */
+  private groups: { header: HTMLElement; items: HTMLButtonElement[] }[] = [];
+  private moreItem = railMore();
   private onModeChange: (mode: UiMode) => void;
 
   constructor(opts: EasyUIOptions) {
@@ -118,16 +136,24 @@ export class EasyUI {
       const variable = findVariable(layer.id);
       if (!variable) continue;
       if (layer.group !== group) {
+        // Observed radar opens the first group.
+        const first = group === '';
         group = layer.group;
-        rail.appendChild(railHeader(group));
+        this.addGroup(rail, group);
+        if (first) this.addItem(rail, this.radarItem);
       }
       const item = railItem(layer.label, iconBackground(layer.id, swatchGradient(variable)));
       item.addEventListener('click', () => opts.onSelect(variable));
-      rail.appendChild(item);
+      // The forecast's reflectivity, marked so it is not taken for observations.
+      if (layer.id === 'refc') item.querySelector('.easy-rail-swatch')!.innerHTML = CLOCK_BADGE;
+      this.addItem(rail, item);
       this.items.set(layer.id, item);
     }
 
-    rail.appendChild(railHeader('Overlays'));
+    this.radarItem.querySelector('.easy-rail-swatch')!.innerHTML = SWEEP_ICON;
+    this.radarItem.addEventListener('click', () => opts.onRadar());
+
+    this.addGroup(rail, 'Overlays');
     for (const overlay of EASY_OVERLAYS) {
       const background = iconBackground(overlay.id, '');
       const item = railItem(overlay.label, background || overlay.background, background ? '' : overlay.glyph);
@@ -135,9 +161,12 @@ export class EasyUI {
       item.addEventListener('click', () => {
         opts.onOverlay(overlay.id, !item.classList.contains('active'));
       });
-      rail.appendChild(item);
+      this.addItem(rail, item);
       this.overlayItems.set(overlay.id, item);
     }
+
+    this.moreItem.addEventListener('click', () => this.setShortList(null));
+    rail.appendChild(this.moreItem);
 
     this.modeBtn = document.getElementById('mode-toggle') as HTMLButtonElement;
     this.modeBtn.addEventListener('click', () => {
@@ -156,6 +185,15 @@ export class EasyUI {
   setActive(variable: CatalogVariable): void {
     for (const [id, el] of this.items) el.classList.toggle('active', id === variable.id);
     this.title.textContent = easyLabel(variable);
+    this.radarItem.classList.remove('active');
+  }
+
+  /** Mark observed radar as the chosen layer; setActive undoes it. */
+  setRadarActive(on: boolean): void {
+    this.radarItem.classList.toggle('active', on);
+    if (!on) return;
+    for (const el of this.items.values()) el.classList.remove('active');
+    this.title.textContent = 'Radar';
   }
 
   setBusy(busy: boolean): void {
@@ -164,6 +202,41 @@ export class EasyUI {
 
   setOverlay(id: string, visible: boolean): void {
     this.overlayItems.get(id)?.classList.toggle('active', visible);
+  }
+
+  /** Disable an overlay that cannot be shown, saying why; its choice is kept. */
+  setOverlayAvailability(id: string, { allowed, note }: { allowed: boolean; note: string }): void {
+    const item = this.overlayItems.get(id);
+    const overlay = EASY_OVERLAYS.find((o) => o.id === id);
+    if (!item || !overlay) return;
+    item.disabled = !allowed;
+    const text = note ? `${overlay.label} \u00B7 ${note}` : overlay.label;
+    item.title = text;
+    item.querySelector('.easy-rail-label')!.textContent = text;
+  }
+
+  /** List only these, with a More button for the rest; null lists everything. */
+  setShortList(ids: { layers: string[]; overlays: string[] } | null): void {
+    const keep = ids && new Set<HTMLElement | undefined>([
+      ...ids.layers.map((id) => (id === 'nexrad' ? this.radarItem : this.items.get(id))),
+      ...ids.overlays.map((id) => this.overlayItems.get(id)),
+    ]);
+    for (const { header, items } of this.groups) {
+      for (const item of items) item.hidden = keep !== null && !keep.has(item);
+      header.hidden = items.every((item) => item.hidden);
+    }
+    this.moreItem.hidden = keep === null;
+  }
+
+  private addGroup(rail: HTMLElement, name: string): void {
+    const header = railHeader(name);
+    rail.appendChild(header);
+    this.groups.push({ header, items: [] });
+  }
+
+  private addItem(rail: HTMLElement, item: HTMLButtonElement): void {
+    rail.appendChild(item);
+    this.groups[this.groups.length - 1]!.items.push(item);
   }
 
   private updateModeBtn(): void {
@@ -185,7 +258,15 @@ function railHeader(text: string): HTMLElement {
   return el;
 }
 
-function railItem(label: string, swatchBackground: string, glyph = ''): HTMLElement {
+function railMore(): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.className = 'easy-rail-item easy-rail-more';
+  button.textContent = 'More';
+  button.hidden = true;
+  return button;
+}
+
+function railItem(label: string, swatchBackground: string, glyph = ''): HTMLButtonElement {
   const item = document.createElement('button');
   item.className = 'easy-rail-item';
   item.title = label;

@@ -441,6 +441,11 @@ export class Timeline {
     if (playing) void this.playLoop();
   }
 
+  /** End forecast playback, as when something else takes over the map. */
+  stop(): void {
+    this.setPlaying(false);
+  }
+
   private async playLoop(): Promise<void> {
     while (this.playing) {
       await this.pending;

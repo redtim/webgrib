@@ -10,6 +10,8 @@ import type { CatalogVariable } from '../renderer/catalog.js';
 export interface PanelOptions {
   parent: HTMLElement;
   onSelect: (variable: CatalogVariable) => void;
+  /** Observed radar, which is not a catalog variable. */
+  onRadar: () => void;
 }
 
 export class Panel {
@@ -17,6 +19,7 @@ export class Panel {
   private activeId: string | null = null;
   private onSelect: (variable: CatalogVariable) => void;
   private itemElements = new Map<string, HTMLElement>();
+  private radarItem = radarItem();
 
   constructor(opts: PanelOptions) {
     this.onSelect = opts.onSelect;
@@ -38,6 +41,10 @@ export class Panel {
 
       const list = document.createElement('div');
       list.className = 'layer-group-list';
+      if (group === 'Radar') {
+        this.radarItem.addEventListener('click', () => opts.onRadar());
+        list.appendChild(this.radarItem);
+      }
       for (const variable of variables) {
         const item = document.createElement('div');
         item.className = 'layer-item';
@@ -50,7 +57,8 @@ export class Panel {
 
         const label = document.createElement('span');
         label.className = 'layer-label';
-        label.textContent = variable.label;
+        // Marked where they sit beside observations, so neither is taken for the other.
+        label.textContent = group === 'Radar' ? `${variable.label} (fcst)` : variable.label;
 
         item.append(kindBadge, label);
 
@@ -78,7 +86,14 @@ export class Panel {
     opts.parent.appendChild(this.container);
   }
 
+  /** Mark observed radar as the chosen layer; setActive undoes it. */
+  setRadarActive(on: boolean): void {
+    this.radarItem.classList.toggle('active', on);
+    if (on && this.activeId) this.itemElements.get(this.activeId)?.classList.remove('active');
+  }
+
   setActive(id: string): void {
+    this.radarItem.classList.remove('active');
     if (this.activeId) {
       this.itemElements.get(this.activeId)?.classList.remove('active');
     }
@@ -89,4 +104,21 @@ export class Panel {
   getActiveId(): string | null {
     return this.activeId;
   }
+}
+
+function radarItem(): HTMLElement {
+  const item = document.createElement('div');
+  item.className = 'layer-item';
+  const badge = document.createElement('span');
+  badge.className = 'layer-kind layer-kind-scalar';
+  badge.textContent = 'R';
+  badge.title = 'Observed radar';
+  const label = document.createElement('span');
+  label.className = 'layer-label';
+  label.textContent = 'NEXRAD (observed)';
+  const tag = document.createElement('span');
+  tag.className = 'layer-levels-badge';
+  tag.textContent = 'live + past';
+  item.append(badge, label, tag);
+  return item;
 }
