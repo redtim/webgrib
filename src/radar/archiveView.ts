@@ -31,27 +31,39 @@ export interface ArchiveBarEvents {
   retry(): void;
 }
 
-const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-
 function size(bytes: number): string {
   return bytes < 1e9 ? `${Math.max(1, Math.round(bytes / 1e6))} MB` : `${(bytes / 1e9).toFixed(1)} GB`;
 }
 
+/**
+ * Drives the controls inside `root`, found by `data-archive` and `data-zone`
+ * attributes so that any page can lay them out as it likes.
+ */
 export class ArchiveBar {
-  private readonly dateField = element<HTMLInputElement>('date');
-  private readonly previous = element<HTMLButtonElement>('prev-day');
-  private readonly next = element<HTMLButtonElement>('next-day');
-  private readonly zones = [...document.querySelectorAll<HTMLButtonElement>('[data-zone]')];
-  private readonly from = element<HTMLInputElement>('from');
-  private readonly to = element<HTMLInputElement>('to');
-  private readonly toLabel = element('to-label');
-  private readonly summary = element('summary');
-  private readonly loadButton = element<HTMLButtonElement>('load');
+  private readonly dateField: HTMLInputElement;
+  private readonly previous: HTMLButtonElement;
+  private readonly next: HTMLButtonElement;
+  private readonly zones: HTMLButtonElement[];
+  private readonly from: HTMLInputElement;
+  private readonly to: HTMLInputElement;
+  private readonly toLabel: HTMLElement;
+  private readonly summary: HTMLElement;
+  private readonly loadButton: HTMLButtonElement;
   private readonly timeline: Timeline;
   private state: ArchiveBarState | null = null;
 
-  constructor(events: ArchiveBarEvents) {
-    this.timeline = new Timeline(element('timeline'), (range, final) => events.range(range, final));
+  constructor(root: HTMLElement, events: ArchiveBarEvents, options: { hourMark?: (ms: number, zone: Zone) => string } = {}) {
+    const part = <T extends HTMLElement>(name: string) => root.querySelector<T>(`[data-archive="${name}"]`)!;
+    this.dateField = part<HTMLInputElement>('date');
+    this.previous = part<HTMLButtonElement>('prev');
+    this.next = part<HTMLButtonElement>('next');
+    this.zones = [...root.querySelectorAll<HTMLButtonElement>('[data-zone]')];
+    this.from = part<HTMLInputElement>('from');
+    this.to = part<HTMLInputElement>('to');
+    this.toLabel = part('to-label');
+    this.summary = part('summary');
+    this.loadButton = part<HTMLButtonElement>('load');
+    this.timeline = new Timeline(part('timeline'), (range, final) => events.range(range, final), options.hourMark);
     this.dateField.addEventListener('change', () => {
       const date = typedDate(this.dateField.value, this.state!.today);
       if (date && date !== this.state!.date) events.date(date);

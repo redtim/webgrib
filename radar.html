@@ -100,19 +100,19 @@
     </div>
     <div id="archive" hidden>
       <div class="row">
-        <button type="button" id="prev-day" aria-label="Previous day">‹</button>
-        <input type="date" id="date" aria-label="Date" />
-        <button type="button" id="next-day" aria-label="Next day">›</button>
+        <button type="button" id="prev-day" data-archive="prev" aria-label="Previous day">‹</button>
+        <input type="date" id="date" data-archive="date" aria-label="Date" />
+        <button type="button" id="next-day" data-archive="next" aria-label="Next day">›</button>
         <button type="button" data-zone="local" aria-pressed="true">Local</button>
         <button type="button" data-zone="utc" aria-pressed="false">UTC</button>
         <span id="activity-label">activity (from file size)</span>
       </div>
-      <div id="timeline"></div>
+      <div id="timeline" data-archive="timeline"></div>
       <div class="row">
-        <label>From <input type="time" id="from" /></label>
-        <label><span id="to-label">To</span> <input type="time" id="to" /></label>
-        <span id="summary" role="status"></span>
-        <button type="button" id="load" disabled>Load</button>
+        <label>From <input type="time" id="from" data-archive="from" /></label>
+        <label><span id="to-label" data-archive="to-label">To</span> <input type="time" id="to" data-archive="to" /></label>
+        <span id="summary" data-archive="summary" role="status"></span>
+        <button type="button" id="load" data-archive="load" disabled>Load</button>
       </div>
     </div>
     <script type="module" src="/src/radar/main.ts"></script>

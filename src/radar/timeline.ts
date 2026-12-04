@@ -41,7 +41,11 @@ export class Timeline {
   private readonly ticks = document.createElement('div');
   private readonly handles: Record<End, HTMLDivElement>;
 
-  constructor(private readonly root: HTMLElement, private readonly onSelect: SelectHandler) {
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly onSelect: SelectHandler,
+    private readonly hourMark: (ms: number, zone: Zone) => string = timeOfDay,
+  ) {
     const track = document.createElement('div');
     track.className = 'track';
     this.selection.className = 'selection';
@@ -106,7 +110,7 @@ export class Timeline {
     const marks: HTMLSpanElement[] = [];
     for (let t = start; end > start + 1 && t < end; t += every) {
       const mark = document.createElement('span');
-      mark.textContent = timeOfDay(t, this.zone);
+      mark.textContent = this.hourMark(t, this.zone);
       mark.style.left = `${x(t)}px`;
       marks.push(mark);
     }
