@@ -1,0 +1,221 @@
+{
+ "generated": "2026-12-04T06:01:54.956Z",
+ "stations": [
+  {
+   "id": "9414131",
+   "name": "Pillar Point Harbor, Half Moon Bay",
+   "lat": 37.5025,
+   "lon": -122.4821666666667,
+   "navd88": -0.013,
+   "mhhw": 1.707
+  },
+  {
+   "id": "9414290",
+   "name": "San Francisco",
+   "lat": 37.806305,
+   "lon": -122.46589,
+   "navd88": -0.018,
+   "mhhw": 1.78
+  },
+  {
+   "id": "9414317",
+   "name": "Rincon Point, Pier 22 1/2",
+   "lat": 37.79,
+   "lon": -122.387,
+   "navd88": 0.006,
+   "mhhw": 1.908
+  },
+  {
+   "id": "9414523",
+   "name": "Redwood City",
+   "lat": 37.506813,
+   "lon": -122.21191,
+   "navd88": 0.36,
+   "mhhw": 2.5
+  },
+  {
+   "id": "9414688",
+   "name": "San Leandro Marina",
+   "lat": 37.695,
+   "lon": -122.192,
+   "navd88": 0.187,
+   "mhhw": 2.264
+  },
+  {
+   "id": "9414711",
+   "name": "Oakland Airport",
+   "lat": 37.7317,
+   "lon": -122.208,
+   "navd88": 0.073,
+   "mhhw": 2.06
+  },
+  {
+   "id": "9414746",
+   "name": "Oakland Harbor, Park Street Bridge",
+   "lat": 37.7717,
+   "lon": -122.235,
+   "navd88": 0.045,
+   "mhhw": 1.985
+  },
+  {
+   "id": "9414750",
+   "name": "Alameda",
+   "lat": 37.771954,
+   "lon": -122.30026,
+   "navd88": 0.07,
+   "mhhw": 2.011
+  },
+  {
+   "id": "9414764",
+   "name": "Oakland Inner Harbor",
+   "lat": 37.79499816894531,
+   "lon": -122.28199768066406,
+   "navd88": 0.038,
+   "mhhw": 1.942
+  },
+  {
+   "id": "9414782",
+   "name": "Yerba Buena Island",
+   "lat": 37.81,
+   "lon": -122.36,
+   "navd88": -0.027,
+   "mhhw": 1.895
+  },
+  {
+   "id": "9414806",
+   "name": "Sausalito",
+   "lat": 37.8467,
+   "lon": -122.477,
+   "navd88": -0.052,
+   "mhhw": 1.735
+  },
+  {
+   "id": "9414816",
+   "name": "Berkeley",
+   "lat": 37.8650016784668,
+   "lon": -122.30699920654297,
+   "navd88": -0.04,
+   "mhhw": 1.86
+  },
+  {
+   "id": "9414819",
+   "name": "Sausalito, Corps of Engineers Dock",
+   "lat": 37.865,
+   "lon": -122.493,
+   "navd88": -0.052,
+   "mhhw": 1.749
+  },
+  {
+   "id": "9414849",
+   "name": "Richmond Inner Harbor",
+   "lat": 37.91,
+   "lon": -122.358,
+   "navd88": 0.002,
+   "mhhw": 1.841
+  },
+  {
+   "id": "9414863",
+   "name": "Richmond",
+   "lat": 37.9283,
+   "lon": -122.4,
+   "navd88": -0.005,
+   "mhhw": 1.841
+  },
+  {
+   "id": "9414873",
+   "name": "Point San Quentin",
+   "lat": 37.945,
+   "lon": -122.475,
+   "navd88": -0.051,
+   "mhhw": 1.762
+  },
+  {
+   "id": "9414958",
+   "name": "Bolinas Lagoon",
+   "lat": 37.90800094604492,
+   "lon": -122.67849731445312,
+   "navd88": -0.341,
+   "mhhw": 1.303
+  },
+  {
+   "id": "9415020",
+   "name": "Point Reyes",
+   "lat": 37.994167,
+   "lon": -122.97361,
+   "navd88": 0.008,
+   "mhhw": 1.758
+  },
+  {
+   "id": "9415056",
+   "name": "Pinole Point",
+   "lat": 38.015,
+   "lon": -122.363,
+   "navd88": 0.019,
+   "mhhw": 1.902
+  },
+  {
+   "id": "9415102",
+   "name": "Martinez-Amorco Pier",
+   "lat": 38.0346,
+   "lon": -122.1252,
+   "navd88": -0.175,
+   "mhhw": 1.634
+  },
+  {
+   "id": "9415111",
+   "name": "Benicia",
+   "lat": 38.0433,
+   "lon": -122.13,
+   "navd88": -0.195,
+   "mhhw": 1.623
+  },
+  {
+   "id": "9415143",
+   "name": "Crockett",
+   "lat": 38.0583,
+   "lon": -122.223,
+   "navd88": -0.118,
+   "mhhw": 1.812
+  },
+  {
+   "id": "9415144",
+   "name": "Port Chicago",
+   "lat": 38.056,
+   "lon": -122.0395,
+   "navd88": -0.335,
+   "mhhw": 1.498
+  },
+  {
+   "id": "9415218",
+   "name": "Mare Island",
+   "lat": 38.07,
+   "lon": -122.25,
+   "navd88": -0.11,
+   "mhhw": 1.755
+  },
+  {
+   "id": "9415252",
+   "name": "Petaluma River entrance",
+   "lat": 38.11530555555556,
+   "lon": -122.5056666666667,
+   "navd88": -0.089,
+   "mhhw": 1.832
+  },
+  {
+   "id": "9415338",
+   "name": "Sonoma Creek",
+   "lat": 38.1567,
+   "lon": -122.407,
+   "navd88": -0.303,
+   "mhhw": 1.655
+  },
+  {
+   "id": "9415584",
+   "name": "Upper drawbridge, Petaluma River",
+   "lat": 38.2283,
+   "lon": -122.613,
+   "navd88": 0.095,
+   "mhhw": 2.028
+  }
+ ]
+}
