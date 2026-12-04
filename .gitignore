@@ -17,3 +17,4 @@ test/fixtures/*.idx
 .claude/settings.local.json
 .claude/worktrees/
 __pycache__/
+dev-data/

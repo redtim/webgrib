@@ -38,6 +38,7 @@ import { Timeline } from './timeline.js';
 import { Legend } from './legend.js';
 import type { LegendTick } from './legend.js';
 import { LevelSlider } from './levelSlider.js';
+import { devOfsRun, devRunFhour } from '../ofs/devRun.js';
 import { TideStationManager } from './tides.js';
 import { WaveBuoyManager, WAVE_BUOY_OVERLAY_ID } from './waveBuoys.js';
 import { EasyUI, getUiMode, easyLabel } from './easyMode.js';
@@ -52,6 +53,11 @@ const WIND_MAX = 35 * 0.514444; // 18 m/s = 35 kt
 
 /** Compute the best available SFBOFS cycle and forecast hour for a given valid time. */
 function ofsSchedule(validDate: Date): { cycle: number; date: string; fhour: number } {
+  if (devOfsRun) {
+    const fhour = devRunFhour(validDate.getTime(), devRunOriginMs() ?? validDate.getTime());
+    showDevRunBanner(devOfsRun.date, devOfsRun.cycle, fhour);
+    return { cycle: devOfsRun.cycle, date: devOfsRun.date, fhour };
+  }
   const { cycle, date } = sfbofsLatestCycle();
   const cycleMs = Date.UTC(
     parseInt(date.slice(0, 4)), parseInt(date.slice(4, 6)) - 1,
@@ -59,6 +65,27 @@ function ofsSchedule(validDate: Date): { cycle: number; date: string; fhour: num
   );
   const fhour = Math.max(1, Math.min(SFBOFS_MAX_FHOUR, Math.round((validDate.getTime() - cycleMs) / 3600000)));
   return { cycle, date, fhour };
+}
+
+/** Dev hindcast override: valid time of the timeline's first slot (= f000). */
+let devRunOriginMs: () => number | undefined = () => undefined;
+let devRunBanner: HTMLDivElement | null = null;
+
+/** Banner naming the past run and the real valid time while `?ofsrun=` is on. */
+function showDevRunBanner(date: string, cycle: number, fhour: number): void {
+  if (!devRunBanner) {
+    devRunBanner = document.createElement('div');
+    devRunBanner.style.cssText =
+      'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:20;padding:4px 10px;border-radius:6px;' +
+      'background:#7c2d12;color:#fff;font:600 12px system-ui;box-shadow:0 1px 4px #0008;pointer-events:none;';
+    document.body.appendChild(devRunBanner);
+  }
+  const runMs = Date.UTC(+date.slice(0, 4), +date.slice(4, 6) - 1, +date.slice(6, 8), cycle);
+  const fmt = (ms: number): string => new Date(ms).toLocaleString('en-US', {
+    timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
+  devRunBanner.textContent =
+    `HINDCAST (dev): SFBOFS ${fmt(runMs)} run, f${String(fhour).padStart(3, '0')} → valid ${fmt(runMs + fhour * 3600e3)} PT · timeline dates do not apply`;
 }
 
 // Wind tick marks in m/s (native unit) — converted to display unit dynamically
@@ -459,6 +486,8 @@ async function main(): Promise<void> {
       }
     },
   });
+
+  devRunOriginMs = () => timeline.slots()[0]?.validMs;
 
   const levelSlider = new LevelSlider({
     parent: layersWrap,
