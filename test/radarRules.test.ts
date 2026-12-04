@@ -3,7 +3,7 @@ process.env.TZ = 'America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearRadarParams, coverageOffScreen, hourMark, initialRadarView, nearestSlot, overlayState, RADAR_LAYER_PARAM,
+  clearRadarParams, clockTime, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, RADAR_LAYER_PARAM,
   scanLabel, shortListIds, tickPositions, writeRadarParams,
 } from '../src/demo/radar/rules.js';
 import { liveView, NOW } from './radarFakes.js';
@@ -177,4 +177,15 @@ test('coverageOffScreen is false when any part of the circle is in view', () => 
 test('coverageOffScreen copes with a map panned a whole turn round', () => {
   const wrapped = { ...california, west: california.west - 360, east: california.east - 360 };
   assert.equal(coverageOffScreen({ latitude: 37.16, longitude: -121.9 }, 460_000, wrapped), false);
+});
+
+test('legendEnds names the ends of each easy-mode scale', () => {
+  assert.deepEqual(legendEnds('VEL', 'kt'), { low: 'Toward', mid: 'kt', high: 'Away' });
+  assert.deepEqual(legendEnds('REF', 'kt'), { low: 'Light', mid: 'dBZ', high: 'Intense' });
+});
+
+test('clockTime is a 12-hour time in the view zone', () => {
+  const at = Date.UTC(2013, 4, 20, 19, 34);
+  assert.equal(clockTime(at, 'utc'), '7:34 PM');
+  assert.equal(clockTime(at, 'local'), '12:34 PM');
 });

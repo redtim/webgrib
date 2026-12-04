@@ -31,6 +31,7 @@ import type { Dimension } from './units.js';
 import { Panel } from './panel.js';
 import { RadarMode } from './radar/radarMode.js';
 import { RadarCard } from './radar/card.js';
+import { RadarBar } from './radar/bar.js';
 import { clearRadarParams, RADAR_LAYER_PARAM, writeRadarParams } from './radar/rules.js';
 import { spaced } from '../radar/throttle.js';
 import type { RadarSnapshot } from '../radar/controller.js';
@@ -363,6 +364,7 @@ async function main(): Promise<void> {
   /** Observed radar; set up once the map has loaded. */
   let radarMode: RadarMode | null = null;
   let radarCard: RadarCard | null = null;
+  let radarBar: RadarBar | null = null;
 
   /** True when the fill itself drives the particle layer (wind, currents). */
   const fillOwnsParticles = (variable: CatalogVariable | null): boolean =>
@@ -486,6 +488,7 @@ async function main(): Promise<void> {
   function renderRadar(snapshot: RadarSnapshot): void {
     const { view, frame, problem, loading, day } = snapshot;
     radarCard?.render(snapshot);
+    radarBar?.render(snapshot);
     const waiting = view.mode === 'live' && !frame && !problem;
     easyUi.setBusy(loading > 0 || waiting || day.message === 'Listing scans…');
     easyStatus.textContent = [problem, day.message].filter(Boolean).join('\n');
@@ -513,6 +516,7 @@ async function main(): Promise<void> {
   function leaveRadar(): void {
     radarMode?.leave();
     radarCard?.hide();
+    radarBar?.hide();
     document.documentElement.classList.remove('radar-on');
     easyUi.setRadarActive(false);
     easyUi.setBusy(activeLoads > 0);
@@ -567,6 +571,7 @@ async function main(): Promise<void> {
     onViewSettled: spaced(syncUrl, 400),
   });
   radarCard = new RadarCard(document.getElementById('easy-radar')!, radarMode.controller);
+  radarBar = new RadarBar(document.getElementById('radar-bar')!, radarMode.controller);
 
   // Restyle base map layers for weather overlay readability
   for (const layer of map.getStyle().layers ?? []) {
@@ -1508,6 +1513,17 @@ async function main(): Promise<void> {
     // Don't intercept when focused on input elements
     const tag = (ev.target as HTMLElement).tagName;
     if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+
+    // With radar on, the arrows step scans; there are no levels to move through.
+    if (radarMode?.on) {
+      if (!ev.key.startsWith('Arrow')) return;
+      ev.preventDefault();
+      const by = ev.key === 'ArrowLeft' ? -1 : ev.key === 'ArrowRight' ? 1 : 0;
+      if (by === 0) return;
+      radarMode.controller.setPlaying(false);
+      radarMode.controller.step(by);
+      return;
+    }
 
     switch (ev.key) {
       case 'ArrowLeft':

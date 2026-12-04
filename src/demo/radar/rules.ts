@@ -91,6 +91,11 @@ export function scanLabel(time: number, view: ViewState, index: number, count: n
   };
 }
 
+export function clockTime(ms: number, zone: Zone): string {
+  const part = parts(ms, zone, { hour: 'numeric', minute: '2-digit' });
+  return `${part('hour')}:${part('minute')} ${part('dayPeriod')}`;
+}
+
 /** A short axis label such as `3a` or `12p`. */
 export function hourMark(ms: number, zone: Zone): string {
   const part = parts(ms, zone, { hour: 'numeric', hour12: true });
