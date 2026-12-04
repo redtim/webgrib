@@ -112,7 +112,7 @@ uniform vec4      uDatumBounds;
 uniform sampler2D uInunLut;     // unit 6: inundation colormap
 uniform vec2      uInunRange;   // ft
 uniform float     uInunStep;    // ft (0 = continuous)
-uniform float     uValueScale;  // m -> display units for the depth-mode bay value
+uniform float     uValueScale;  // m -> display units of uField (bay value from wlLand)
 
 in  vec2 vMercator;
 out vec4 outColor;
@@ -149,6 +149,19 @@ void shadeField(vec2 uv) {
   t = clamp(t, 0.0, 1.0);
   vec4 lut = texture(uLut, vec2(t, 0.5));
   outColor = vec4(lut.rgb, lut.a * uOpacity * mask);
+}
+
+// Same colour as shadeField but without the shoreline mask: for wet tidal
+// flats outside the polygon, where the mask is ~0. uField may be unfilled
+// (NaN) that far onto land; then use the filled wlLand value, scaled the same.
+void shadeFieldUnmasked(vec2 uv, float fallback) {
+  float v = texture(uField, uv).r;
+  if (isnan(v)) v = fallback;
+  if (isnan(v)) discard;
+  if (uStep > 0.0) v = round(v / uStep) * uStep;
+  float t = clamp((v - uValueRange.x) / max(1e-8, uValueRange.y - uValueRange.x), 0.0, 1.0);
+  vec4 lut = texture(uLut, vec2(t, 0.5));
+  outColor = vec4(lut.rgb, lut.a * uOpacity);
 }
 
 // Ground height in m MLLW; false where there is no DEM coverage.
@@ -192,7 +205,12 @@ void main() {
   if (cls == 0) discard;
 
   if (cls == 1) {
-    if (levelMode) { shadeField(uv); return; }
+    if (levelMode) {
+      // Inside the polygon: soft shoreline edge. Wet flat (bay by the DEM
+      // rule): full opacity, the mask is 0 there.
+      if (inPoly) shadeField(uv); else shadeFieldUnmasked(uv, wl * uValueScale);
+      return;
+    }
     if (!hasGround) discard;                // Water Depth needs ground
     float d = (wl - g) * uValueScale;
     if (uStep > 0.0) d = round(d / uStep) * uStep;
