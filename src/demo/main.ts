@@ -505,6 +505,9 @@ async function main(): Promise<void> {
     const visible = overlayVisible(box.checked, id, phase);
     box.disabled = !state.allowed;
     box.title = state.note;
+    // Expert mode says why beside the checkbox; styled in index.html.
+    const label = box.closest('label');
+    if (label) label.dataset.note = state.note;
     easyUi.setOverlayAvailability(id, state);
     switch (id) {
       case 'lightning':

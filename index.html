@@ -528,6 +528,13 @@
       .radar-status { color: #ff7b72; font-size: 11px; white-space: pre-line; margin-top: 6px; }
       .radar-status:empty { display: none; }
       .radar-note { display: none; color: #8b949e; font-size: 11px; margin-top: 6px; }
+      #panel label[data-note]:not([data-note=""])::after {
+        content: attr(data-note);
+        margin-left: auto;
+        color: #d29922;
+        font-size: 9px;
+        white-space: nowrap;
+      }
       :root.radar-on .radar-note { display: block; }
       /* The forecast's own heading, legend, levels and members make no sense over radar. */
       :root.radar-on #panel-header,
