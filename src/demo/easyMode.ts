@@ -29,11 +29,12 @@ interface EasyLayer {
 
 /** Curated fill layers, in display order. Everything else is expert-only. */
 export const EASY_LAYERS: EasyLayer[] = [
+  // First, so it sits with the observed Radar item that precedes it.
+  { id: 'refc', label: 'Forecast radar', group: 'Weather' },
   { id: 'wind', label: 'Wind', group: 'Weather' },
   { id: 'gust', label: 'Gusts', group: 'Weather' },
   { id: 'temperature', label: 'Temperature', group: 'Weather' },
   { id: 'prate', label: 'Rain', group: 'Weather' },
-  { id: 'refc', label: 'Radar', group: 'Weather' },
   { id: 'cloud-cover', label: 'Clouds', group: 'Weather' },
   { id: 'snod', label: 'Snow depth', group: 'Weather' },
   { id: 'vis', label: 'Visibility', group: 'Weather' },
@@ -78,6 +79,17 @@ function iconBackground(id: string, fallback: string): string {
   return url ? `url("${url}") center / cover no-repeat` : fallback;
 }
 
+const RADAR_ICON_BACKGROUND = 'radial-gradient(circle, #123524 0%, #0b1d16 100%)';
+
+const SWEEP_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#7ee787" stroke-width="1.4">'
+  + '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/>'
+  + '<path d="M12 12 18.4 5.6A9 9 0 0 1 21 12Z" fill="#7ee787" fill-opacity="0.45" stroke="none"/>'
+  + '<path d="M12 12 18.4 5.6" stroke-linecap="round"/></svg>';
+
+const CLOCK_BADGE = '<span class="easy-rail-badge"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" '
+  + 'stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="6" cy="6" r="4.6"/>'
+  + '<path d="M6 3.4V6l1.8 1.1"/></svg></span>';
+
 /** CSS gradient previewing a variable's colormap, used as its rail icon. */
 function swatchGradient(variable: CatalogVariable): string {
   const rgba = colormap(variable.colormap ?? 'wind');
@@ -92,6 +104,8 @@ function swatchGradient(variable: CatalogVariable): string {
 
 export interface EasyUIOptions {
   onSelect: (variable: CatalogVariable) => void;
+  /** Observed radar, which is not a catalog variable. */
+  onRadar: () => void;
   onOverlay: (id: string, visible: boolean) => void;
   onModeChange: (mode: UiMode) => void;
 }
@@ -104,6 +118,7 @@ export class EasyUI {
   private modeBtn: HTMLButtonElement;
   private overlayItems = new Map<string, HTMLElement>();
   private items = new Map<string, HTMLElement>();
+  private radarItem = railItem('Radar', RADAR_ICON_BACKGROUND);
   private onModeChange: (mode: UiMode) => void;
 
   constructor(opts: EasyUIOptions) {
@@ -118,14 +133,22 @@ export class EasyUI {
       const variable = findVariable(layer.id);
       if (!variable) continue;
       if (layer.group !== group) {
+        // Observed radar opens the first group.
+        const first = group === '';
         group = layer.group;
         rail.appendChild(railHeader(group));
+        if (first) rail.appendChild(this.radarItem);
       }
       const item = railItem(layer.label, iconBackground(layer.id, swatchGradient(variable)));
       item.addEventListener('click', () => opts.onSelect(variable));
+      // The forecast's reflectivity, marked so it is not taken for observations.
+      if (layer.id === 'refc') item.querySelector('.easy-rail-swatch')!.innerHTML = CLOCK_BADGE;
       rail.appendChild(item);
       this.items.set(layer.id, item);
     }
+
+    this.radarItem.querySelector('.easy-rail-swatch')!.innerHTML = SWEEP_ICON;
+    this.radarItem.addEventListener('click', () => opts.onRadar());
 
     rail.appendChild(railHeader('Overlays'));
     for (const overlay of EASY_OVERLAYS) {
@@ -156,6 +179,15 @@ export class EasyUI {
   setActive(variable: CatalogVariable): void {
     for (const [id, el] of this.items) el.classList.toggle('active', id === variable.id);
     this.title.textContent = easyLabel(variable);
+    this.radarItem.classList.remove('active');
+  }
+
+  /** Mark observed radar as the chosen layer; setActive undoes it. */
+  setRadarActive(on: boolean): void {
+    this.radarItem.classList.toggle('active', on);
+    if (!on) return;
+    for (const el of this.items.values()) el.classList.remove('active');
+    this.title.textContent = 'Radar';
   }
 
   setBusy(busy: boolean): void {

@@ -433,6 +433,34 @@
         color: var(--glyph-color, #fff);
       }
 
+      /* Forecast radar's thumbnail carries a clock, to tell it from observed radar */
+      .easy-rail-swatch { position: relative; }
+      .easy-rail-badge {
+        position: absolute; right: -4px; bottom: -4px; display: inline-flex;
+        padding: 1px; border-radius: 50%; background: #161b22; color: #e6edf3;
+      }
+
+      /* ---- observed radar card (inside the easy card) ---- */
+      .radar-card { margin-top: 2px; font-size: 12px; }
+      .radar-card[hidden] { display: none; }
+      .radar-card select, .radar-products button {
+        background: #161b22; color: #e6edf3; border: 1px solid #30363d;
+        font: inherit; padding: 4px 8px; cursor: pointer;
+      }
+      .radar-card select { width: 100%; border-radius: 6px; }
+      .radar-products { display: flex; margin-top: 6px; }
+      .radar-products button { flex: 1; }
+      .radar-products button:first-child { border-radius: 6px 0 0 6px; }
+      .radar-products button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
+      .radar-products button[aria-pressed="true"] { background: #1f6feb; border-color: #388bfd; color: #fff; }
+      .radar-scale { display: block; width: 100%; height: 10px; margin-top: 10px; border-radius: 3px; }
+      .radar-ends { display: flex; justify-content: space-between; color: #8b949e; font-size: 11px; margin-top: 3px; }
+      .radar-folded { display: flex; align-items: center; gap: 5px; color: #8b949e; font-size: 11px; }
+      .radar-folded[hidden] { display: none; }
+      .radar-folded i { width: 10px; height: 10px; border-radius: 2px; }
+      :root.radar-on #easy-legend { display: none; }
+      #easy-status { white-space: pre-line; }
+
       /* Easy-mode timeline: no model run controls, larger touch targets */
       :root[data-mode="easy"] .timeline-run { display: none; }
       :root[data-mode="easy"] #timeline-bar {
@@ -461,6 +489,7 @@
     <div id="easy-card">
       <div id="easy-title"></div>
       <div id="easy-legend"></div>
+      <div id="easy-radar" class="radar-card" hidden></div>
       <label id="easy-opacity-row">Opacity
         <input type="range" id="easy-opacity" min="0.2" max="1" step="0.05" />
       </label>

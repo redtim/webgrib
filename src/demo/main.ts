@@ -29,6 +29,11 @@ import {
 } from './units.js';
 import type { Dimension } from './units.js';
 import { Panel } from './panel.js';
+import { RadarMode } from './radar/radarMode.js';
+import { RadarCard } from './radar/card.js';
+import { clearRadarParams, RADAR_LAYER_PARAM, writeRadarParams } from './radar/rules.js';
+import { spaced } from '../radar/throttle.js';
+import type { RadarSnapshot } from '../radar/controller.js';
 import { Timeline } from './timeline.js';
 import { Legend } from './legend.js';
 import type { LegendTick } from './legend.js';
@@ -262,6 +267,8 @@ async function main(): Promise<void> {
   const urlOverlays = urlParams.get('overlays')?.split(',') ?? null;
   const urlTime = parseUtcHour(urlParams.get('t'));
   const urlModel = urlParams.get('model');
+  const pageSearch = location.search;
+  const hadMapHash = location.hash.length > 1; // the map writes its own once created
   let urlReady = false; // don't write the URL until the shared state has been applied
 
   const panelRoot = document.getElementById('panel')!;
@@ -353,6 +360,9 @@ async function main(): Promise<void> {
   // Wind particles drawn over a fill that has no particles of its own.
   let particlesEnabled = false;
   let activeLoads = 0;
+  /** Observed radar; set up once the map has loaded. */
+  let radarMode: RadarMode | null = null;
+  let radarCard: RadarCard | null = null;
 
   /** True when the fill itself drives the particle layer (wind, currents). */
   const fillOwnsParticles = (variable: CatalogVariable | null): boolean =>
@@ -393,6 +403,7 @@ async function main(): Promise<void> {
   });
 
   const selectVariable = (variable: CatalogVariable, load = true): void => {
+    if (radarMode?.on) leaveRadar();
     currentVariable = variable;
     levelSlider.setLevels(variable.levels);
     // Switch timeline between deterministic (HRRR/RRFS) and GEFS modes
@@ -415,6 +426,7 @@ async function main(): Promise<void> {
   };
   const easyUi: EasyUI = new EasyUI({
     onSelect: selectVariable,
+    onRadar: () => chooseRadar(),
     // Every overlay is backed by its expert-panel checkbox, which owns the state.
     onOverlay: (id, visible) => {
       const box = overlayBoxes.get(id);
@@ -440,10 +452,18 @@ async function main(): Promise<void> {
   function syncUrl(): void {
     if (!urlReady || !currentVariable) return;
     const url = new URL(location.href);
+    const on = [...overlayBoxes].filter(([, box]) => box.checked).map(([id]) => id);
+    if (radarMode?.on) {
+      // The forecast's layer, level and time stay as they were, to return to.
+      writeRadarParams(url, radarMode.controller.snapshot().view);
+      url.searchParams.set('overlays', on.join(','));
+      history.replaceState(history.state, '', url);
+      return;
+    }
+    clearRadarParams(url);
     url.searchParams.set('layer', currentVariable.id);
     if (levelSlider.index > 0) url.searchParams.set('level', String(levelSlider.index));
     else url.searchParams.delete('level');
-    const on = [...overlayBoxes].filter(([, box]) => box.checked).map(([id]) => id);
     url.searchParams.set('overlays', on.join(','));
     url.searchParams.set('t', formatUtcHour(timeline.validDate()));
     // HRRR is the default, so only a different model needs spelling out.
@@ -454,7 +474,50 @@ async function main(): Promise<void> {
 
   const opacityInput = document.getElementById('easy-opacity') as HTMLInputElement;
   opacityInput.value = String(FILL_OPACITY);
-  opacityInput.addEventListener('input', () => scalarLayer.setOpacity(Number(opacityInput.value)));
+  opacityInput.addEventListener('input', () => {
+    scalarLayer.setOpacity(Number(opacityInput.value));
+    radarMode?.setOpacity(Number(opacityInput.value));
+  });
+
+  // ---- observed radar --------------------------------------------------------
+
+  const easyStatus = document.getElementById('easy-status')!;
+
+  function renderRadar(snapshot: RadarSnapshot): void {
+    const { view, frame, problem, loading, day } = snapshot;
+    radarCard?.render(snapshot);
+    const waiting = view.mode === 'live' && !frame && !problem;
+    easyUi.setBusy(loading > 0 || waiting || day.message === 'Listing scans…');
+    easyStatus.textContent = [problem, day.message].filter(Boolean).join('\n');
+  }
+
+  /** Put observed radar on the map in place of the forecast. */
+  function chooseRadar(shared = false): void {
+    if (!radarMode || radarMode.on) return;
+    timeline.stop();
+    loadGen++; // forecast loads in flight must not draw over radar
+    scalarLayer.setVisible(false);
+    if (windLayer.isAttached()) windLayer.setVisible(false);
+    isobarLayer.setVisible(false);
+    forecastPoint = null;
+    forecastGen++;
+    forecastStrip.close();
+    popup?.remove();
+    easyStatus.textContent = '';
+    document.documentElement.classList.add('radar-on');
+    easyUi.setRadarActive(true);
+    radarMode.setOpacity(Number(opacityInput.value));
+    radarMode.enter({ shared });
+  }
+
+  function leaveRadar(): void {
+    radarMode?.leave();
+    radarCard?.hide();
+    document.documentElement.classList.remove('radar-on');
+    easyUi.setRadarActive(false);
+    easyUi.setBusy(activeLoads > 0);
+    easyStatus.textContent = '';
+  }
 
   // ---- map setup ------------------------------------------------------------
 
@@ -493,6 +556,17 @@ async function main(): Promise<void> {
     },
     beforeId,
   );
+
+  radarMode = new RadarMode({
+    map,
+    beforeId: 'ofm-coastline',
+    search: pageSearch,
+    hadMapHash,
+    onSnapshot: renderRadar,
+    // Spaced out: browsers limit how often the address can be rewritten.
+    onViewSettled: spaced(syncUrl, 400),
+  });
+  radarCard = new RadarCard(document.getElementById('easy-radar')!, radarMode.controller);
 
   // Restyle base map layers for weather overlay readability
   for (const layer of map.getStyle().layers ?? []) {
@@ -580,11 +654,11 @@ async function main(): Promise<void> {
     fhour: number,
     isStale: () => boolean = () => false,
   ): Promise<void> {
-    if (!particlesEnabled || fillOwnsParticles(currentVariable)) return;
+    if (radarMode?.on || !particlesEnabled || fillOwnsParticles(currentVariable)) return;
     const fcRe = forecastQuery(fhour);
     const queryU = { parameter: /^UGRD$/, level: /^10 m above ground$/, forecast: fcRe };
     const queryV = { parameter: /^VGRD$/, level: /^10 m above ground$/, forecast: fcRe };
-    const stale = (): boolean => isStale() || !particlesEnabled || fillOwnsParticles(currentVariable);
+    const stale = (): boolean => radarMode?.on || isStale() || !particlesEnabled || fillOwnsParticles(currentVariable);
 
     try {
       if (timeline.source === 'gefs') {
@@ -622,7 +696,7 @@ async function main(): Promise<void> {
   const isoCheckbox = document.getElementById('toggle-isobars') as HTMLInputElement;
   isoCheckbox.addEventListener('change', () => {
     isobarsEnabled = isoCheckbox.checked;
-    isobarLayer.setVisible(isobarsEnabled);
+    isobarLayer.setVisible(isobarsEnabled && !radarMode?.on);
     if (isobarsEnabled) void fetchAndShowIsobars(timeline.cycle, timeline.fhour);
   });
   registerOverlay('isobars', isoCheckbox);
@@ -640,7 +714,7 @@ async function main(): Promise<void> {
     fhour: number,
     isStale: () => boolean = () => false,
   ): Promise<void> {
-    if (!isobarsEnabled) return;
+    if (!isobarsEnabled || radarMode?.on) return;
     const fcRe = forecastQuery(fhour);
 
     try {
@@ -654,7 +728,7 @@ async function main(): Promise<void> {
         // HRRR names it MSLMA; accept the other common MSLP names for RRFS.
         const query = { parameter: /^(MSLMA|MSLET|PRMSL)$/, level: /^mean sea level$/, forecast: fcRe };
         const result = await client.decode(deterministicIdxUrl(timeline.model, cycle, fhour), query);
-        if (isStale() || !isobarsEnabled) return;
+        if (isStale() || !isobarsEnabled || radarMode?.on) return;
         const field = { ...result.field, missingValue: NaN };
         const grid = result.grid as LambertConformalGrid;
         const p = sampleLccScalarAtLatLon(field, grid, ISOBAR_NX, ISOBAR_NY);
@@ -670,7 +744,7 @@ async function main(): Promise<void> {
         ? gefsStatsUrls(cycle, fhour, 'mean')
         : gefsUrls(cycle, fhour, gefsMember);
       const result = await client.decode(urls.idx, query);
-      if (isStale() || !isobarsEnabled || result.grid.template !== 0) return;
+      if (isStale() || !isobarsEnabled || radarMode?.on || result.grid.template !== 0) return;
       const shifted = shiftGlobalGrid(result.field.values, result.field.nx, result.field.ny, result.grid as LatLonGrid);
       isobarSource = null;
       isobarLayer.setData(shifted.values, result.field.nx, result.field.ny, shifted.bounds);
@@ -785,6 +859,8 @@ async function main(): Promise<void> {
     cycle: string,
     fhour: number,
   ): Promise<void> {
+    // The timeline and level controls can still ask while radar is showing.
+    if (radarMode?.on) return;
     easyUi.setBusy(++activeLoads > 0);
     try {
       const fill = loadLevelNow(variable, levelIndex, cycle, fhour);
@@ -799,7 +875,9 @@ async function main(): Promise<void> {
       ]);
       if (!isStale()) refreshInspect();
     } finally {
-      easyUi.setBusy(--activeLoads > 0);
+      // While radar is on the busy mark is radar's.
+      --activeLoads;
+      if (!radarMode?.on) easyUi.setBusy(activeLoads > 0);
     }
   }
 
@@ -1804,6 +1882,7 @@ async function main(): Promise<void> {
 
   // ---- auto-load default variable on startup --------------------------------
 
+  const openRadar = urlLayer === RADAR_LAYER_PARAM;
   const defaultVar = (urlLayer && findVariable(urlLayer)) || findVariable('wind') || CATALOG[0];
   if (defaultVar) {
     // A shared link's overlay list replaces the defaults.
@@ -1819,11 +1898,13 @@ async function main(): Promise<void> {
     // Each step below that changes something starts a load; the last one wins.
     if (urlModel === 'rrfs') timeline.setModel(urlModel);
     selectVariable(defaultVar, false);
+    // Before the timeline moves, so that it moves without drawing the forecast.
+    if (openRadar) chooseRadar(true);
     if (urlLevel > 0) levelSlider.select(urlLevel);
     // Easy mode opens on the current conditions rather than the start of the run.
     if (urlTime !== null && timeline.covers(urlTime)) timeline.selectValidTime(urlTime);
     else if (getUiMode() === 'easy') timeline.selectNow();
-    else void loadLevel(defaultVar, levelSlider.index, timeline.cycle, timeline.fhour);
+    else if (!openRadar) void loadLevel(defaultVar, levelSlider.index, timeline.cycle, timeline.fhour);
   }
 }
 

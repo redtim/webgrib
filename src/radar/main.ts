@@ -5,8 +5,9 @@ import { dateOf, formatViewState, parseViewState, type ViewState } from './archi
 import { ArchiveBar } from './archiveView.js';
 import { fallBackIfStyleFails } from './basemap.js';
 import { browserRadarDeps } from './browserDeps.js';
-import { buildLut, PRODUCTS, RANGE_FOLDED_COLOR, type ProductId } from './colors.js';
+import { PRODUCTS, RANGE_FOLDED_COLOR, type ProductId } from './colors.js';
 import { RadarController, type RadarSnapshot } from './controller.js';
+import { drawScale } from './legend.js';
 import { RadarLayer } from './radarLayer.js';
 import { spaced } from './throttle.js';
 
@@ -122,18 +123,8 @@ function scanText({ view, frame, problem, loading }: RadarSnapshot): string {
 }
 
 function drawLegend(product: ProductId): void {
-  const { label, unit, min, max, stops } = PRODUCTS[product];
-  const lut = buildLut(PRODUCTS[product]);
-  // Show only the part of the table the stops use.
-  const low = stops[0]![0];
-  const high = product === 'REF' ? 80 : stops[stops.length - 1]![0];
-  const context = legend.getContext('2d')!;
-  for (let x = 0; x < legend.width; x++) {
-    const value = low + (x / legend.width) * (high - low);
-    const i = Math.min(255, Math.floor(((value - min) / (max - min)) * 256)) * 4;
-    context.fillStyle = `rgb(${lut[i]}, ${lut[i + 1]}, ${lut[i + 2]})`;
-    context.fillRect(x, 0, 1, legend.height);
-  }
+  const { label, unit } = PRODUCTS[product];
+  const { low, high } = drawScale(legend, product);
   const note = product === 'VEL' ? `<i style="background: rgb(${RANGE_FOLDED_COLOR})"></i>range folded` : label;
   legendLabels.innerHTML = `<span>${low}</span><span>${unit} · ${note}</span><span>${high}</span>`;
 }

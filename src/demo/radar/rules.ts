@@ -3,6 +3,7 @@
  * overlays and layers show, and how times and ticks read. No page or map here.
  */
 
+import type { ProductId } from '../../radar/colors.js';
 import { formatViewState, parseViewState, type ViewState, type Zone } from '../../radar/archive.js';
 import type { Slot } from '../../radar/controller.js';
 
@@ -115,4 +116,11 @@ export function coverageOffScreen(
     + Math.cos(radians(site.latitude)) * Math.cos(radians(nearestLat))
     * Math.sin(radians(nearestLon - longitude) / 2) ** 2;
   return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(a)) > radiusMeters;
+}
+
+/** Words under the easy-mode colour scale; velocity names which way the air moves. */
+export function legendEnds(product: ProductId, speedUnit: string): { low: string; mid: string; high: string } {
+  return product === 'VEL'
+    ? { low: 'Toward', mid: speedUnit, high: 'Away' }
+    : { low: 'Light', mid: 'dBZ', high: 'Intense' };
 }

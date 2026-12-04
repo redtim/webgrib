@@ -113,6 +113,11 @@ export class RadarLayer implements CustomLayerInterface {
     this.map?.triggerRepaint();
   }
 
+  setOpacity(opacity: number): void {
+    this.opacity = opacity;
+    this.map?.triggerRepaint();
+  }
+
   onAdd(map: MlMap, glAny: WebGLRenderingContext | WebGL2RenderingContext): void {
     const gl = glAny as WebGL2RenderingContext;
     this.map = map;
