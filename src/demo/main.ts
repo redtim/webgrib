@@ -32,8 +32,9 @@ import { Panel } from './panel.js';
 import { RadarMode } from './radar/radarMode.js';
 import { RadarCard } from './radar/card.js';
 import { RadarBar } from './radar/bar.js';
+import { RadarPanel } from './radar/expert.js';
 import {
-  clearRadarParams, overlayState, overlayVisible, RADAR_LAYER_PARAM, shortListIds, writeRadarParams,
+  clearRadarParams, overlayState, overlayVisible, radarStatus, RADAR_LAYER_PARAM, shortListIds, writeRadarParams,
   type RadarPhase,
 } from './radar/rules.js';
 import { spaced } from '../radar/throttle.js';
@@ -368,6 +369,7 @@ async function main(): Promise<void> {
   let radarMode: RadarMode | null = null;
   let radarCard: RadarCard | null = null;
   let radarBar: RadarBar | null = null;
+  let radarPanel: RadarPanel | null = null;
 
   /** True when the fill itself drives the particle layer (wind, currents). */
   const fillOwnsParticles = (variable: CatalogVariable | null): boolean =>
@@ -423,7 +425,7 @@ async function main(): Promise<void> {
     if (load) void loadLevel(variable, 0, timeline.cycle, timeline.fhour);
   };
 
-  const panel = new Panel({ parent: layersWrap, onSelect: selectVariable });
+  const panel = new Panel({ parent: layersWrap, onSelect: selectVariable, onRadar: () => chooseRadar() });
 
   // The one legend moves between the expert panel and the easy-mode card.
   const placeLegend = (): void => {
@@ -543,9 +545,10 @@ async function main(): Promise<void> {
     const { view, frame, problem, loading, day } = snapshot;
     radarCard?.render(snapshot);
     radarBar?.render(snapshot);
+    radarPanel?.render(snapshot);
     const waiting = view.mode === 'live' && !frame && !problem;
     easyUi.setBusy(loading > 0 || waiting || day.message === 'Listing scans…');
-    easyStatus.textContent = [problem, day.message].filter(Boolean).join('\n');
+    easyStatus.textContent = radarStatus(snapshot);
   }
 
   /** Put observed radar on the map in place of the forecast. */
@@ -563,6 +566,7 @@ async function main(): Promise<void> {
     easyStatus.textContent = '';
     document.documentElement.classList.add('radar-on');
     easyUi.setRadarActive(true);
+    panel.setRadarActive(true);
     radarMode.setOpacity(Number(opacityInput.value));
     radarMode.enter({ shared });
     applyRadarPhase(radarMode.phase);
@@ -574,8 +578,10 @@ async function main(): Promise<void> {
     radarMode?.leave();
     radarCard?.hide();
     radarBar?.hide();
+    radarPanel?.hide();
     document.documentElement.classList.remove('radar-on');
     easyUi.setRadarActive(false);
+    panel.setRadarActive(false);
     easyUi.setShortList(null);
     applyRadarPhase('off');
     easyUi.setBusy(activeLoads > 0);
@@ -631,6 +637,11 @@ async function main(): Promise<void> {
   });
   radarCard = new RadarCard(document.getElementById('easy-radar')!, radarMode.controller);
   radarBar = new RadarBar(document.getElementById('radar-bar')!, radarMode.controller);
+  const radarRoot = document.createElement('div');
+  radarRoot.className = 'radar-panel';
+  radarRoot.hidden = true;
+  panelRoot.insertBefore(radarRoot, expandBtn);
+  radarPanel = new RadarPanel(radarRoot, radarMode.controller);
 
   // Restyle base map layers for weather overlay readability
   for (const layer of map.getStyle().layers ?? []) {
@@ -829,6 +840,11 @@ async function main(): Promise<void> {
 
   registerOverlay(WAVE_BUOY_OVERLAY_ID, waveBuoys.createToggle(layersWrap));
 
+  const radarNote = document.createElement('div');
+  radarNote.className = 'radar-note';
+  radarNote.textContent = 'Forecast overlays are off while observed radar is shown.';
+  layersWrap.appendChild(radarNote);
+
   // ---- unit preference selectors ---------------------------------------------
 
   const unitWrap = document.createElement('div');
@@ -869,6 +885,7 @@ async function main(): Promise<void> {
   // ---- GEFS member picker -----------------------------------------------------
 
   const gefsMemberWrap = document.createElement('div');
+  gefsMemberWrap.className = 'gefs-member';
   gefsMemberWrap.style.cssText = 'margin-top:8px;border-top:1px solid #30363d;padding-top:6px;display:none;';
   const gefsMemberTitle = document.createElement('div');
   gefsMemberTitle.style.cssText = 'color:#8b949e;font-size:10px;font-weight:bold;text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px;';

@@ -3,7 +3,7 @@ process.env.TZ = 'America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearRadarParams, clockTime, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, overlayVisible, pastBarView, RADAR_LAYER_PARAM,
+  clearRadarParams, clockTime, expertSubtitle, radarStatus, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, overlayVisible, pastBarView, RADAR_LAYER_PARAM,
   scanLabel, shortListIds, tickPositions, writeRadarParams,
 } from '../src/demo/radar/rules.js';
 import { liveView, NOW } from './radarFakes.js';
@@ -221,4 +221,26 @@ test('pastBarView is loaded once downloading ends, complete or cancelled', () =>
 
 test('pastBarView is choosing again while the range is being changed', () => {
   assert.equal(pastBarView(held, true), 'choosing');
+});
+
+test('expertSubtitle names the site, tilt and VCP, as far as they are known', () => {
+  assert.equal(expertSubtitle('KLWX', 0.5, 215), 'KLWX · 0.5° · VCP 215');
+  assert.equal(expertSubtitle('KLWX', null, null), 'KLWX');
+});
+
+const quiet = { view: liveView(), frame: null, problem: '', loading: 0, day: { scans: [], bounds: [0, 1] as [number, number], message: '', failed: false } };
+
+test('radarStatus is empty when there is nothing to report', () => {
+  assert.equal(radarStatus(quiet), '');
+});
+
+test('radarStatus reports the problem and the day message', () => {
+  assert.equal(radarStatus({ ...quiet, problem: 'Out of memory', day: { ...quiet.day, message: 'No scans on this day' } }),
+    'Out of memory\nNo scans on this day');
+});
+
+test('radarStatus says when the scan in view lacks the product', () => {
+  const frame = { grids: { REF: {} } } as never;
+  assert.equal(radarStatus({ ...quiet, frame, view: liveView({ product: 'VEL' }) }), 'No velocity in this scan');
+  assert.equal(radarStatus({ ...quiet, frame }), '');
 });

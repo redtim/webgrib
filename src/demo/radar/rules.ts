@@ -3,7 +3,7 @@
  * overlays and layers show, and how times and ticks read. No page or map here.
  */
 
-import type { ProductId } from '../../radar/colors.js';
+import { PRODUCTS, type ProductId } from '../../radar/colors.js';
 import { formatViewState, parseViewState, type ViewState, type Zone } from '../../radar/archive.js';
 import type { RadarSnapshot, Slot } from '../../radar/controller.js';
 
@@ -141,4 +141,19 @@ export function pastBarView(
 ): 'choosing' | 'loading' | 'loaded' {
   if (changing || slots.length === 0) return 'choosing';
   return loading > 0 ? 'loading' : 'loaded';
+}
+
+/** The line under expert mode's "NEXRAD" heading. */
+export function expertSubtitle(site: string, elevation: number | null, vcp: number | null): string {
+  return [site, elevation === null ? '' : `${elevation.toFixed(1)}°`, vcp === null ? '' : `VCP ${vcp}`]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** What the viewer needs telling, in radar.html's words; empty when all is well. */
+export function radarStatus({ view, frame, problem, day }: Pick<RadarSnapshot, 'view' | 'frame' | 'problem' | 'day'>): string {
+  const missing = frame && !frame.grids[view.product]
+    ? `No ${PRODUCTS[view.product].label.toLowerCase()} in this scan`
+    : '';
+  return [problem, day.message, missing].filter(Boolean).join('\n');
 }

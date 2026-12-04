@@ -515,6 +515,27 @@
       .radar-when-sub { color: #8b949e; font-size: 11px; white-space: nowrap; }
       #radar-bar.past .radar-when-main { color: #e3b341; }
 
+      /* ---- observed radar in the expert panel ---- */
+      .radar-panel { border-top: 1px solid #30363d; padding-top: 6px; }
+      .radar-panel[hidden] { display: none; }
+      .radar-header { display: flex; align-items: baseline; gap: 8px; }
+      .radar-header strong { font-size: 13px; }
+      .radar-subtitle { color: #7ee787; font-size: 11px; }
+      .radar-panel .radar-scale { margin-top: 6px; }
+      .radar-panel .level-slider-title { margin-top: 8px; }
+      .radar-panel select { background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 3px; font: inherit; padding: 4px; }
+      .radar-product-list { display: flex; flex-direction: column; gap: 1px; }
+      .radar-status { color: #ff7b72; font-size: 11px; white-space: pre-line; margin-top: 6px; }
+      .radar-status:empty { display: none; }
+      .radar-note { display: none; color: #8b949e; font-size: 11px; margin-top: 6px; }
+      :root.radar-on .radar-note { display: block; }
+      /* The forecast's own heading, legend, levels and members make no sense over radar. */
+      :root.radar-on #panel-header,
+      :root.radar-on #panel .legend,
+      :root.radar-on .level-slider,
+      :root.radar-on .gefs-member { display: none !important; }
+      #panel label:has(input:disabled) { opacity: 0.5; cursor: default; }
+
       /* ---- choosing a past day and range, inside the radar bar ---- */
       .radar-choose { margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #30363d; }
       .radar-day { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
