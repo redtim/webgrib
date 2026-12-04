@@ -109,6 +109,12 @@ gribwebview/
 │   │   ├── dap2.ts                     DAP2 binary (.dods) parser
 │   │   └── sfbofs.ts                   SFBOFS fetcher: OPeNDAP subsetting, cycle timing
 │   │
+│   ├── radar/                          ── NEXRAD Level II observed radar ──
+│   │   ├── controller.ts               Live and past loops, shared by the app and radar.html
+│   │   ├── s3.ts, loader.ts, loop.ts   Bucket listing, scan downloads, playback order
+│   │   ├── worker.ts                   Worker entry: bzip2.ts + level2.ts decode off-thread
+│   │   └── radarLayer.ts               WebGL2 CustomLayerInterface for the polar grids
+│   │
 │   ├── waves/                          ── NDBC buoy wave spectra ──
 │   │   ├── ndbc.ts                     realtime2 spectral file fetch (byte-ranged) + parse + merge
 │   │   └── spectrum.ts                 S(f,θ) reconstruction (Fourier / max entropy), watershed partitioning
@@ -145,6 +151,7 @@ gribwebview/
 │       ├── tides.ts                    NOAA CO-OPS tide / current station overlays
 │       ├── waveBuoys.ts                NDBC wave buoy overlay: markers, hover, click → spectrum panel
 │       ├── spectrumPanel.ts            1-D spectrum, polar directional spectrum, swell/sea table
+│       ├── radar/                      Observed radar: mode switch, time bar, easy card, expert panel
 │       └── units.ts                    Unit conversion system + localStorage persistence
 │
 ├── test/
@@ -488,7 +495,9 @@ User preferences persist to `localStorage` and are reactive — changing a unit 
 
 **Legend** (`legend.ts`): Colormap bar with tick labels in the user's preferred units. Updates on variable change or unit preference change.
 
-**Keyboard shortcuts:** Left/right arrow keys step through forecast hours; up/down step through atmospheric levels.
+**Keyboard shortcuts:** Left/right arrow keys step through forecast hours (through scans while observed radar is shown); up/down step through atmospheric levels.
+
+**Observed radar** (`radar/`): The **Radar** layer (**NEXRAD (observed)** in expert mode) shows the lowest reflectivity and velocity tilts of one radar, as a live loop or a time range from any day in the archive. It is not part of the GRIB catalog: choosing it replaces the forecast timeline with a radar bar and turns off the forecast overlays (wind particles, isobars). Past radar also hides the current-time overlays. The address carries `layer=nexrad` with the site, product and, for past radar, the day and range, so a view can be shared. `radar.html` is a standalone page on the same controller, served by the dev server only.
 
 ---
 
@@ -502,6 +511,7 @@ User preferences persist to `localStorage` and are reactive — changing a unit 
 **Sub-hourly steps.** The timeline's **15 min** toggle adds quarter-hour ticks through f018, read from each model's sub-hourly file. Only the fields both models publish there are available at those steps: 2 m temperature and dew point, 10 m and 80 m wind, gust, precipitation rate, composite reflectivity, visibility (and Echo Top on HRRR). RRFS cycles off the 3-hourly schedule publish nothing but the sub-hourly file, so they appear in the run dropdown marked *(sub-hourly fields)*, serve those fields hourly or at 15-minute steps to f018, and are left out of the blended *Latest* run.
 | **SFBOFS** | `opendap.co-ops.nos.noaa.gov` (via CORS proxy) | DAP2 binary | Regular lat/lon | 329x553 | Ocean surface currents (u/v) |
 | **CUDEM** | `noaa-nos-coastal-lidar-pds.s3.amazonaws.com` (build time only) | Cloud-optimized GeoTIFF | Regular lat/lon | 1/9 arc-second (~3 m), 20 tiles | Topobathy elevation → shoreline polygon |
+| **NEXRAD Level II** | `unidata-nexrad-level2.s3.amazonaws.com` | Archive II (bzip2 or gzip), read in the browser | Polar, per radar | Lowest tilts, one volume every few minutes | Reflectivity, velocity |
 | **Lightning** | `wss://ws1.blitzortung.org/` | LZW-compressed JSON | Point data | Real-time | Strike lat/lon/time/polarity |
 | **NDBC** | `www.ndbc.noaa.gov/data/realtime2/` (via CORS proxy) | Text, `value (freq)` pairs | Buoy point data | Hourly, ~45 days | Wave energy spectrum E(f) + directional moments α1, α2, r1, r2 |
 | **Basemap** | OpenFreeMap | Vector tiles | — | — | Dark style map tiles |
