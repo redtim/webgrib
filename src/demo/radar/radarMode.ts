@@ -60,7 +60,9 @@ export class RadarMode {
     this.active = true;
     this.entering = { site: this.controller.snapshot().view.site, shared };
     this.opts.map.addLayer(this.layer, this.opts.beforeId);
-    this.controller.start({ autoLoad: shared });
+    // Only a range the link itself carried; one picked while the day is still
+    // being listed waits for Load.
+    this.controller.start({ autoLoad: shared && this.controller.snapshot().view.range !== null });
     this.settled();
   }
 

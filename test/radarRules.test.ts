@@ -3,7 +3,7 @@ process.env.TZ = 'America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearRadarParams, clockTime, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, overlayVisible, RADAR_LAYER_PARAM,
+  clearRadarParams, clockTime, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, overlayVisible, pastBarView, RADAR_LAYER_PARAM,
   scanLabel, shortListIds, tickPositions, writeRadarParams,
 } from '../src/demo/radar/rules.js';
 import { liveView, NOW } from './radarFakes.js';
@@ -202,4 +202,23 @@ test('overlayVisible only where the box is checked and the phase allows it', () 
       assert.equal(overlayVisible(false, id, phase), false, `${id} ${phase} unchecked`);
     }
   }
+});
+
+const held = { loading: 0, slots: [slot(1), slot(2)], loadedRange: null };
+
+test('pastBarView is choosing until something is loading or loaded', () => {
+  assert.equal(pastBarView({ loading: 0, slots: [], loadedRange: null }, false), 'choosing');
+});
+
+test('pastBarView is loading while scans are still arriving', () => {
+  assert.equal(pastBarView({ ...held, loading: 2 }, false), 'loading');
+});
+
+test('pastBarView is loaded once downloading ends, complete or cancelled', () => {
+  assert.equal(pastBarView({ ...held, loadedRange: { from: 1, to: 2 } }, false), 'loaded');
+  assert.equal(pastBarView(held, false), 'loaded');
+});
+
+test('pastBarView is choosing again while the range is being changed', () => {
+  assert.equal(pastBarView(held, true), 'choosing');
 });

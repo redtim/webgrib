@@ -5,7 +5,7 @@
 
 import type { ProductId } from '../../radar/colors.js';
 import { formatViewState, parseViewState, type ViewState, type Zone } from '../../radar/archive.js';
-import type { Slot } from '../../radar/controller.js';
+import type { RadarSnapshot, Slot } from '../../radar/controller.js';
 
 export type RadarPhase = 'off' | 'live' | 'past';
 
@@ -132,4 +132,13 @@ export function legendEnds(product: ProductId, speedUnit: string): { low: string
   return product === 'VEL'
     ? { low: 'Toward', mid: speedUnit, high: 'Away' }
     : { low: 'Light', mid: 'dBZ', high: 'Intense' };
+}
+
+/** Which form the bar takes for past radar; `changing` is the viewer asking to choose again. */
+export function pastBarView(
+  { loading, slots }: Pick<RadarSnapshot, 'loading' | 'slots' | 'loadedRange'>,
+  changing: boolean,
+): 'choosing' | 'loading' | 'loaded' {
+  if (changing || slots.length === 0) return 'choosing';
+  return loading > 0 ? 'loading' : 'loaded';
 }
