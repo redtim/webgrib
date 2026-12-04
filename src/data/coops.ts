@@ -95,8 +95,9 @@ export interface CurrentEvent {
   type: 'flood' | 'ebb' | 'slack';
   /** kt, positive flood, negative ebb */
   speed: number;
-  floodDir: number;
-  ebbDir: number;
+  /** null where CO-OPS publishes no axis (e.g. Raccoon Strait). */
+  floodDir: number | null;
+  ebbDir: number | null;
 }
 
 export interface CurrentPoint {
@@ -107,7 +108,7 @@ export interface CurrentPoint {
 
 interface CurrentsResponse {
   current_predictions?: {
-    cp: Array<{ Type?: string; Time: string; Velocity_Major: number; meanFloodDir: number; meanEbbDir: number }>;
+    cp: Array<{ Type?: string; Time: string; Velocity_Major: number; meanFloodDir: number | null; meanEbbDir: number | null }>;
   };
   error?: { message: string };
 }
@@ -131,7 +132,7 @@ export async function currentEvents(q: Common & { bin?: number }): Promise<{ eve
 }
 
 /** Current speed curve every 30 minutes. */
-export async function currentCurve(q: Common & { bin?: number }): Promise<{ points: CurrentPoint[]; floodDir: number; ebbDir: number; meta: FetchMeta }> {
+export async function currentCurve(q: Common & { bin?: number }): Promise<{ points: CurrentPoint[]; floodDir: number | null; ebbDir: number | null; meta: FetchMeta }> {
   const url = withQuery(API, { ...base(q), product: 'currents_predictions', interval: '30', bin: q.bin });
   const { data, meta } = await getJson<CurrentsResponse>(url, { source: 'NOAA CO-OPS currents', signal: q.signal, ttlMs: 6 * 3600_000 });
   const cp = data.current_predictions?.cp;

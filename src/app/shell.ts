@@ -106,8 +106,11 @@ class TimeScrubber implements Scrubber {
     for (let d = startOfDay(this.start); d < this.end; d += 86400_000) {
       const from = Math.max(d, this.start);
       const to = Math.min(d + 86400_000, this.end);
-      if (to - from < span / 40) continue;
-      labels.push(h('div', { class: 'scrub-day', style: { left: `${pct(from)}%`, width: `${pct(to) - pct(from)}%` } }, dayDate(d)));
+      const w = pct(to) - pct(from);
+      if (w < 2.5) continue;
+      // Narrow days (long spans, phones) show just the date number.
+      const text = w < 12 || (PHONE.matches && w < 20) ? String(new Date(d).getDate()) : dayDate(d);
+      labels.push(h('div', { class: 'scrub-day', style: { left: `${pct(from)}%`, width: `${w}%` }, title: dayDate(d) }, text));
     }
     fill(this.days, labels);
     const now = Date.now();
@@ -314,7 +317,9 @@ export class Shell {
     const ws = this.workspaces.find((w) => w.id === id) ?? this.workspaces[0]!;
     if (this.active?.id === ws.id) return;
     save('workspace', ws.id);
-    if (location.hash !== `#/${ws.id}`) history.replaceState(null, '', `#/${ws.id}`);
+    // Keep anything after the id (e.g. #/lab?lat=..&lon=..) for the workspace to read.
+    const own = location.hash === `#/${ws.id}` || location.hash.startsWith(`#/${ws.id}?`) || location.hash.startsWith(`#/${ws.id}/`);
+    if (!own) history.replaceState(null, '', `#/${ws.id}`);
     for (const [wid, tab] of this.tabs) {
       tab.classList.toggle('on', wid === ws.id);
       if (wid === ws.id) tab.setAttribute('aria-current', 'page');
@@ -435,7 +440,8 @@ export class Shell {
         if (points.length === 0) return;
         const pad = opts?.padding ?? 60;
         const left = PHONE.matches ? pad : (this.panelEl.offsetWidth || 0) + pad;
-        const bottom = PHONE.matches ? Math.round(window.innerHeight * 0.45) : 110;
+        // Phone: the answer sheet (52vh) plus the scrubber above it cover the bottom.
+        const bottom = PHONE.matches ? Math.round(window.innerHeight * 0.52) + 80 : 110;
         if (points.length === 1) {
           map.easeTo({ center: points[0]!, zoom: opts?.maxZoom ?? 10, padding: { left, top: pad, right: pad, bottom } });
           return;

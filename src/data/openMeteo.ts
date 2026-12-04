@@ -58,7 +58,9 @@ const GEOCODE = 'https://geocoding-api.open-meteo.com/v1/search';
 export const MODELS = {
   gfs_hrrr: 'HRRR 3 km',
   ncep_nbm_conus: 'NBM 2.5 km',
-  gfs_seamless: 'GFS',
+  /** Over the US the first 48 h of gfs_seamless are HRRR; use gfs_global for plain GFS. */
+  gfs_seamless: 'GFS seamless',
+  gfs_global: 'GFS 0.25°',
   ecmwf_ifs025: 'ECMWF IFS',
   icon_seamless: 'DWD ICON',
   gem_seamless: 'GEM (Canada)',
@@ -85,7 +87,8 @@ function common(q: PointQuery): Record<string, string | number | undefined> {
     daily: q.daily?.join(','),
     current: q.current?.join(','),
     past_days: q.pastDays,
-    forecast_days: q.forecastDays,
+    // Days are counted in GMT; one extra keeps the last local afternoon in the US.
+    forecast_days: q.forecastDays == null ? undefined : Math.min(16, q.forecastDays + 1),
     elevation: q.elevation,
     timeformat: 'unixtime',
     timezone: 'GMT',

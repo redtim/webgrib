@@ -175,13 +175,18 @@ details.raw .lvl-n { color: #f9a8d4; }
 @media (max-width: 760px) {
   :root { --panel-w: 100%; }
   .topbar { gap: 8px; padding: 0 8px; }
-  .brand .dsp { display: none; }
+  .brand { display: none; }
   .ws-tab span { font-size: 12px; }
-  .ws-tab { padding: 0 7px; }
+  .ws-tab:not(.on) span { display: none; }
+  .ws-tab { padding: 0 8px; flex: none; }
+  .ws-tabs { flex: 1; min-width: 0; }
+  .topbar > .sp { display: none; }
+  .search { padding: 0 8px; }
+  .search input { width: 64px; }
+  .search input:focus { width: 140px; }
   .topbar > .btn { display: none; }
-  .search input { width: 90px; }
   .search-results { width: calc(100vw - 16px); right: -8px; }
-  .panel { left: 0; right: 0; width: auto; top: auto; bottom: 0; height: 52vh; border-radius: 18px 18px 0 0; transition: height .25s ease; }
+  .panel { background: #0f1622; left: 0; right: 0; width: auto; top: auto; bottom: 0; height: 52vh; border-radius: 18px 18px 0 0; transition: height .25s ease; }
   .panel.expanded { height: calc(100% - 8px); }
   .panel .grab { display: block; flex: none; width: 100%; height: 20px; border: 0; background: none; cursor: pointer; position: relative; }
   .panel .grab::after { content: ''; position: absolute; left: 50%; top: 7px; width: 40px; height: 5px; border-radius: 3px; background: #3a4760; transform: translateX(-50%); }

@@ -82,7 +82,7 @@ export async function alertsInArea(area: string, signal?: AbortSignal): Promise<
   return { alerts: parseAlerts(data.features), meta };
 }
 
-interface PointMeta {
+export interface PointMeta {
   properties: {
     forecast: string;
     forecastHourly: string;
@@ -93,7 +93,8 @@ interface PointMeta {
   };
 }
 
-async function pointMeta(lat: number, lon: number, signal?: AbortSignal) {
+/** NWS metadata for a point (office, forecast URLs, stations, nearby town). Cached a day. */
+export async function pointMeta(lat: number, lon: number, signal?: AbortSignal) {
   return getJson<PointMeta>(`${API}/points/${lat.toFixed(4)},${lon.toFixed(4)}`, {
     source: 'NWS points',
     signal,
@@ -209,7 +210,8 @@ export async function latestObservation(station: string, signal?: AbortSignal): 
 
 /** Recent observations at a station (newest first), last `hours` hours. */
 export async function recentObservations(station: string, hours = 12, signal?: AbortSignal): Promise<Observation[]> {
-  const start = new Date(Date.now() - hours * 3600_000).toISOString();
+  // Rounded to the minute so repeat requests share the cache.
+  const start = new Date(Math.floor((Date.now() - hours * 3600_000) / 60_000) * 60_000).toISOString().replace('.000Z', 'Z');
   const url = withQuery(`${API}/stations/${station}/observations`, { start });
   const { data } = await getJson<{ features: ObsResponse[] }>(url, { source: 'NWS observations', signal, ttlMs: 5 * 60_000, headers: GEO });
   return data.features.map(({ properties: p }) => ({
