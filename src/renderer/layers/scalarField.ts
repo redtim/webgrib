@@ -536,7 +536,7 @@ export class ScalarFieldLayer implements CustomLayerInterface {
       return;
     }
     if (!gl) throw new Error('ScalarFieldLayer.setDem called before onAdd');
-    const tex = createScalarTexture(gl, dem.nx, dem.ny, dem.values);
+    const tex = createScalarTexture(gl, dem.nx, dem.ny, dem.values, 'nearest');
     if (this.demTex) gl.deleteTexture(this.demTex.tex);
     this.demTex = tex;
     this.demBounds = dem.bounds;

@@ -16,6 +16,9 @@ export interface DemWorkerLike {
   terminate?(): void;
 }
 
+/** The worker itself failed (onerror); the client should be recreated. */
+export class DemWorkerError extends Error {}
+
 interface Pending {
   resolve: (m: DemMosaic | null) => void;
   reject: (e: Error) => void;
@@ -34,7 +37,7 @@ export class DemClient {
       (new Worker(new URL('./demWorker.ts', import.meta.url), { type: 'module' }) as unknown as DemWorkerLike);
     this.worker.onmessage = (ev) => this.onMessage(ev.data);
     this.worker.onerror = (ev) => {
-      const err = new Error(`DEM worker error: ${ev?.message ?? 'unknown'}`);
+      const err = new DemWorkerError(`DEM worker error: ${ev?.message ?? 'unknown'}`);
       for (const p of this.pending.values()) p.reject(err);
       this.pending.clear();
     };

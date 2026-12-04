@@ -18,7 +18,7 @@ import { CATALOG, findVariable, displayRange, displayUnit, isAvailableFor, isSub
 import type { CatalogVariable, VariableLevel, DeterministicModel, LayerQuery } from '../renderer/catalog.js';
 import { fetchSfbofsSurface, fetchSfbofsWaterLevel, latestCycle as sfbofsLatestCycle, SFBOFS_MAX_FHOUR } from '../ofs/sfbofs.js';
 import { fillMissingNearest, fillAllNearest } from '../ofs/extrapolate.js';
-import { DemClient } from '../bathymetry/demClient.js';
+import { DemClient, DemWorkerError } from '../bathymetry/demClient.js';
 import { classifyCell, M_TO_FT } from '../bathymetry/inundation.js';
 import type { CellClass } from '../bathymetry/inundation.js';
 import { interpolateDatums, loadSfBayDatums, sampleDatumGrid } from '../tides/datumField.js';
@@ -855,6 +855,8 @@ async function main(): Promise<void> {
 
   function refreshInundationStatus(): void {
     if (!isInundationLayer(currentVariable)) return;
+    // Empty while a load is in flight (or failed): leave its status alone.
+    if (!inundationStatus) return;
     const depthMode = inundation?.mode === 'depth';
     const mosaic = demClient?.latest() ?? null;
     let note = '';
@@ -868,7 +870,7 @@ async function main(): Promise<void> {
     } else if (depthMode && mosaic && (mosaic.nx === 0 || mosaic.ny === 0)) {
       note = 'no ground elevation data in view';
     }
-    setStatus(note ? (inundationStatus ? `${inundationStatus} \u2014 ${note}` : note) : inundationStatus);
+    setStatus(note ? `${inundationStatus} \u2014 ${note}` : inundationStatus);
   }
 
   function clearInundation(): void {
@@ -907,7 +909,8 @@ async function main(): Promise<void> {
       },
       (err: unknown) => {
         console.warn('DEM request failed', err);
-        if (client === demClient) {
+        // Only a dead worker needs replacing; a tile-failure reply leaves it healthy.
+        if (err instanceof DemWorkerError && client === demClient) {
           client.dispose();
           demClient = null;
         }
@@ -962,7 +965,9 @@ async function main(): Promise<void> {
       return Number.isNaN(p.ground) ? [] : [inspectRow('Ground', `${(p.ground * M_TO_FT).toFixed(1)} ft MLLW (dry)`)];
     }
     if (inundation.mode === 'depth') {
-      return Number.isNaN(p.ground) ? [] : [inspectRow(valueKey, fmt(p.wl - p.ground))];
+      if (Number.isNaN(p.ground)) return [];
+      // At or below ground the pixel is dry, not negative depth.
+      return [p.wl <= p.ground ? inspectRow(valueKey, 'dry') : inspectRow(valueKey, fmt(p.wl - p.ground))];
     }
     // Water Level bay: the drawn field (ft MLLW). Not gated on the shoreline
     // polygon: wet tidal flats outside it are bay too, and like the shader
@@ -1237,6 +1242,7 @@ async function main(): Promise<void> {
 
   async function loadSfbofsWaterLevel(variable: CatalogVariable, isStale: () => boolean): Promise<void> {
     const displayName = variable.label;
+    inundationStatus = ''; // DEM updates must not overwrite this load's status
     setStatus(`fetching ${displayName}...`);
 
     const { cycle, date, fhour } = ofsSchedule(timeline.validDate());
@@ -1319,6 +1325,7 @@ async function main(): Promise<void> {
 
   async function loadSfBayWaterDepth(variable: CatalogVariable, isStale: () => boolean): Promise<void> {
     const displayName = variable.label;
+    inundationStatus = ''; // DEM updates must not overwrite this load's status
     setStatus(`fetching ${displayName}...`);
 
     const { cycle, date, fhour } = ofsSchedule(timeline.validDate());

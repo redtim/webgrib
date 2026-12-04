@@ -1,14 +1,6 @@
 {
- "generated": "2026-12-04T06:01:54.956Z",
+ "generated": "2026-12-04T06:28:19.996Z",
  "stations": [
-  {
-   "id": "9414131",
-   "name": "Pillar Point Harbor, Half Moon Bay",
-   "lat": 37.5025,
-   "lon": -122.4821666666667,
-   "navd88": -0.013,
-   "mhhw": 1.707
-  },
   {
    "id": "9414290",
    "name": "San Francisco",
@@ -26,12 +18,76 @@
    "mhhw": 1.908
   },
   {
+   "id": "9414358",
+   "name": "Hunters Point",
+   "lat": 37.73,
+   "lon": -122.357,
+   "navd88": null,
+   "mhhw": 2.072
+  },
+  {
+   "id": "9414392",
+   "name": "Oyster Point Marina",
+   "lat": 37.665,
+   "lon": -122.377,
+   "navd88": null,
+   "mhhw": 2.188
+  },
+  {
+   "id": "9414458",
+   "name": "San Mateo Bridge (west end)",
+   "lat": 37.58,
+   "lon": -122.253,
+   "navd88": null,
+   "mhhw": 2.354
+  },
+  {
+   "id": "9414509",
+   "name": "Dumbarton Highway Bridge",
+   "lat": 37.5067,
+   "lon": -122.115,
+   "navd88": null,
+   "mhhw": 2.625
+  },
+  {
+   "id": "9414519",
+   "name": "Mowry Slough",
+   "lat": 37.4933,
+   "lon": -122.042,
+   "navd88": null,
+   "mhhw": 2.633
+  },
+  {
    "id": "9414523",
    "name": "Redwood City",
    "lat": 37.506813,
    "lon": -122.21191,
    "navd88": 0.36,
    "mhhw": 2.5
+  },
+  {
+   "id": "9414525",
+   "name": "Palo Alto Yacht Harbor",
+   "lat": 37.4583,
+   "lon": -122.105,
+   "navd88": null,
+   "mhhw": 2.321
+  },
+  {
+   "id": "9414551",
+   "name": "Gold Street Bridge, Alviso Slough",
+   "lat": 37.4233,
+   "lon": -121.975,
+   "navd88": null,
+   "mhhw": 2.829
+  },
+  {
+   "id": "9414575",
+   "name": "Coyote Creek, Alviso Slough",
+   "lat": 37.465,
+   "lon": -122.023,
+   "navd88": null,
+   "mhhw": 2.697
   },
   {
    "id": "9414688",
@@ -74,6 +130,22 @@
    "mhhw": 1.942
   },
   {
+   "id": "9414767",
+   "name": "Alameda Naval Air Station",
+   "lat": 37.7933,
+   "lon": -122.315,
+   "navd88": null,
+   "mhhw": 1.952
+  },
+  {
+   "id": "9414777",
+   "name": "Oakland Middle Harbor",
+   "lat": 37.805,
+   "lon": -122.338,
+   "navd88": null,
+   "mhhw": 1.895
+  },
+  {
    "id": "9414782",
    "name": "Yerba Buena Island",
    "lat": 37.81,
@@ -90,6 +162,14 @@
    "mhhw": 1.735
   },
   {
+   "id": "9414811",
+   "name": "Bradmoor Island, Nurse Slough",
+   "lat": 38.1833,
+   "lon": -121.923,
+   "navd88": null,
+   "mhhw": 1.672
+  },
+  {
    "id": "9414816",
    "name": "Berkeley",
    "lat": 37.8650016784668,
@@ -98,12 +178,28 @@
    "mhhw": 1.86
   },
   {
+   "id": "9414818",
+   "name": "Angel Island, East Garrison",
+   "lat": 37.8633,
+   "lon": -122.42,
+   "navd88": null,
+   "mhhw": 1.799
+  },
+  {
    "id": "9414819",
    "name": "Sausalito, Corps of Engineers Dock",
    "lat": 37.865,
    "lon": -122.493,
    "navd88": -0.052,
    "mhhw": 1.749
+  },
+  {
+   "id": "9414837",
+   "name": "Point Chauncey",
+   "lat": 37.8917,
+   "lon": -122.443,
+   "navd88": null,
+   "mhhw": 1.754
   },
   {
    "id": "9414849",
@@ -130,20 +226,12 @@
    "mhhw": 1.762
   },
   {
-   "id": "9414958",
-   "name": "Bolinas Lagoon",
-   "lat": 37.90800094604492,
-   "lon": -122.67849731445312,
-   "navd88": -0.341,
-   "mhhw": 1.303
-  },
-  {
-   "id": "9415020",
-   "name": "Point Reyes",
-   "lat": 37.994167,
-   "lon": -122.97361,
-   "navd88": 0.008,
-   "mhhw": 1.758
+   "id": "9415009",
+   "name": "Point San Pedro",
+   "lat": 37.9933,
+   "lon": -122.447,
+   "navd88": null,
+   "mhhw": 1.789
   },
   {
    "id": "9415056",
@@ -152,6 +240,30 @@
    "lon": -122.363,
    "navd88": 0.019,
    "mhhw": 1.902
+  },
+  {
+   "id": "9415064",
+   "name": "Antioch",
+   "lat": 38.02,
+   "lon": -121.815,
+   "navd88": null,
+   "mhhw": 1.181
+  },
+  {
+   "id": "9415074",
+   "name": "Hercules, Refugio Landing",
+   "lat": 38.0233,
+   "lon": -122.292,
+   "navd88": null,
+   "mhhw": 1.854
+  },
+  {
+   "id": "9415096",
+   "name": "Pittsburg, New York Slough",
+   "lat": 38.0367,
+   "lon": -121.88,
+   "navd88": null,
+   "mhhw": 1.307
   },
   {
    "id": "9415102",
@@ -170,6 +282,14 @@
    "mhhw": 1.623
   },
   {
+   "id": "9415112",
+   "name": "Mallard Island Ferry Wharf",
+   "lat": 38.0433,
+   "lon": -121.918,
+   "navd88": null,
+   "mhhw": 1.343
+  },
+  {
    "id": "9415143",
    "name": "Crockett",
    "lat": 38.0583,
@@ -186,6 +306,22 @@
    "mhhw": 1.498
   },
   {
+   "id": "9415193",
+   "name": "Threemile Slough entrance",
+   "lat": 38.086700439453125,
+   "lon": -121.68499755859375,
+   "navd88": null,
+   "mhhw": 1.042
+  },
+  {
+   "id": "9415205",
+   "name": "Montezuma Slough",
+   "lat": 38.0767,
+   "lon": -121.885,
+   "navd88": null,
+   "mhhw": 1.323
+  },
+  {
    "id": "9415218",
    "name": "Mare Island",
    "lat": 38.07,
@@ -194,12 +330,36 @@
    "mhhw": 1.755
   },
   {
-   "id": "9415252",
-   "name": "Petaluma River entrance",
-   "lat": 38.11530555555556,
-   "lon": -122.5056666666667,
-   "navd88": -0.089,
-   "mhhw": 1.832
+   "id": "9415265",
+   "name": "Suisun Slough entrance",
+   "lat": 38.1283,
+   "lon": -122.073,
+   "navd88": null,
+   "mhhw": 1.519
+  },
+  {
+   "id": "9415266",
+   "name": "Pierce Harbor, Goodyear Slough",
+   "lat": 38.1267,
+   "lon": -122.1,
+   "navd88": null,
+   "mhhw": 1.498
+  },
+  {
+   "id": "9415307",
+   "name": "Meins Landing, Montezuma Slough",
+   "lat": 38.1367,
+   "lon": -121.907,
+   "navd88": null,
+   "mhhw": 1.54
+  },
+  {
+   "id": "9415316",
+   "name": "Rio Vista",
+   "lat": 38.145,
+   "lon": -121.692,
+   "navd88": null,
+   "mhhw": 1.243
   },
   {
    "id": "9415338",
@@ -210,12 +370,28 @@
    "mhhw": 1.655
   },
   {
-   "id": "9415584",
-   "name": "Upper drawbridge, Petaluma River",
-   "lat": 38.2283,
-   "lon": -122.613,
-   "navd88": 0.095,
-   "mhhw": 2.028
+   "id": "9415379",
+   "name": "Joice Island, Suisun Slough",
+   "lat": 38.18,
+   "lon": -122.045,
+   "navd88": null,
+   "mhhw": 1.587
+  },
+  {
+   "id": "9415415",
+   "name": "Edgerley Island, Napa River",
+   "lat": 38.1917,
+   "lon": -122.312,
+   "navd88": null,
+   "mhhw": 1.867
+  },
+  {
+   "id": "9415447",
+   "name": "Wingo, Sonoma Creek",
+   "lat": 38.21,
+   "lon": -122.427,
+   "navd88": null,
+   "mhhw": 1.786
   }
  ]
 }

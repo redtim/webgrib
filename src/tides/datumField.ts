@@ -11,7 +11,8 @@ export interface DatumStation {
   name: string;
   lat: number;
   lon: number;
-  navd88: number;
+  /** null where the station publishes MHHW but not NAVD88. */
+  navd88: number | null;
   mhhw: number;
 }
 
@@ -27,8 +28,42 @@ export interface DatumGrid {
 }
 
 const EXACT_EPS = 1e-9;
+const NEAREST_K = 4;
 
-/** Inverse-distance weighting over all stations; lon scaled by cos(lat). */
+/**
+ * Inverse-distance weighting over the k nearest stations that have a value
+ * (lon scaled by cos(lat)). An exact hit returns that station's value.
+ */
+function idw(
+  stations: DatumStation[],
+  value: (s: DatumStation) => number | null,
+  lon: number,
+  lat: number,
+  cosLat: number,
+  power: number,
+): number {
+  const near: { d: number; v: number }[] = [];
+  for (const s of stations) {
+    const v = value(s);
+    if (v == null) continue;
+    const d = Math.hypot((lon - s.lon) * cosLat, lat - s.lat);
+    if (d < EXACT_EPS) return v;
+    near.push({ d, v });
+  }
+  if (near.length === 0) return NaN;
+  near.sort((p, q) => p.d - q.d);
+  let sw = 0, sv = 0;
+  for (const n of near.slice(0, NEAREST_K)) {
+    const w = 1 / Math.pow(n.d, power);
+    sw += w; sv += w * n.v;
+  }
+  return sv / sw;
+}
+
+/**
+ * IDW over the nearest 4 stations, separately for each datum (a station
+ * with navd88 null contributes to mhhw only).
+ */
 export function interpolateDatums(
   stations: DatumStation[],
   bounds: LatLonBounds,
@@ -44,24 +79,9 @@ export function interpolateDatums(
     const cosLat = Math.cos((lat * Math.PI) / 180);
     for (let i = 0; i < nx; i++) {
       const lon = bounds.lonMin + (i / (nx - 1)) * lonSpan;
-      let sw = 0, sn = 0, sh = 0;
-      let exact: DatumStation | null = null;
-      for (const s of stations) {
-        const dx = (lon - s.lon) * cosLat;
-        const dy = lat - s.lat;
-        const d = Math.hypot(dx, dy);
-        if (d < EXACT_EPS) { exact = s; break; }
-        const w = 1 / Math.pow(d, power);
-        sw += w; sn += w * s.navd88; sh += w * s.mhhw;
-      }
       const o = (j * nx + i) * 2;
-      if (exact) {
-        data[o] = exact.navd88; data[o + 1] = exact.mhhw;
-      } else if (sw > 0) {
-        data[o] = sn / sw; data[o + 1] = sh / sw;
-      } else {
-        data[o] = NaN; data[o + 1] = NaN;
-      }
+      data[o] = idw(stations, (s) => s.navd88, lon, lat, cosLat, power);
+      data[o + 1] = idw(stations, (s) => s.mhhw, lon, lat, cosLat, power);
     }
   }
   return { data, nx, ny, bounds };

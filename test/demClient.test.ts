@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DemClient, type DemWorkerLike } from '../src/bathymetry/demClient.js';
+import { DemClient, DemWorkerError, type DemWorkerLike } from '../src/bathymetry/demClient.js';
 
 const B = { lonMin: -122.3, lonMax: -122.2, latMin: 37.5, latMax: 37.6 };
 
@@ -45,7 +45,7 @@ test('worker error rejects the request and leaves latest() unchanged', async () 
   const m1 = await p1;
   const p2 = c.request(B, 1e-4);
   w.reply({ id: w.posted[1].id, error: 'boom' });
-  await assert.rejects(p2, /boom/);
+  await assert.rejects(p2, (e: Error) => /boom/.test(e.message) && !(e instanceof DemWorkerError));
   assert.equal(c.latest(), m1);
 });
 
@@ -62,4 +62,12 @@ test('sampleGround returns NaN outside the mosaic and the nearest value inside',
   assert.equal(c.sampleGround(-122.21, 37.59), 13);
   assert.ok(Number.isNaN(c.sampleGround(-122.4, 37.55)));
   assert.ok(Number.isNaN(c.sampleGround(-122.25, 37.7)));
+});
+
+test('worker onerror rejects with DemWorkerError', async () => {
+  const w = fakeWorker() as ReturnType<typeof fakeWorker> & { onerror?: ((ev: any) => void) | null };
+  const c = new DemClient(() => w as unknown as DemWorkerLike);
+  const p = c.request(B, 1e-4);
+  w.onerror?.({ message: 'dead' });
+  await assert.rejects(p, (e: Error) => e instanceof DemWorkerError && /dead/.test(e.message));
 });
