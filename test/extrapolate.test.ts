@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fillMissingNearest } from '../src/ofs/extrapolate.js';
+import { fillMissingNearest, fillAllNearest } from '../src/ofs/extrapolate.js';
 
 test('fills NaN cells from finite neighbours one ring per pass', () => {
   const N = NaN;
@@ -17,4 +17,18 @@ test('leaves fully isolated NaN regions alone', () => {
   const v = new Float32Array([NaN, NaN, NaN, NaN]);
   const out = fillMissingNearest(v, 2, 2, 5);
   assert.ok(Array.from(out).every(Number.isNaN));
+});
+
+test('fillAllNearest fills every NaN from its nearest finite cell', () => {
+  const N = NaN;
+  const v = new Float32Array([1, N, N, N, N, 5]);
+  assert.deepEqual(Array.from(fillAllNearest(v, 6, 1)), [1, 1, 1, 5, 5, 5]);
+  assert.ok(Number.isNaN(v[1]!), 'input is not mutated');
+});
+
+test('fillAllNearest on all-NaN input returns all-NaN copy', () => {
+  const v = new Float32Array([NaN, NaN, NaN, NaN]);
+  const out = fillAllNearest(v, 2, 2);
+  assert.ok(Array.from(out).every(Number.isNaN));
+  assert.notEqual(out, v);
 });
