@@ -89,6 +89,8 @@ export class TideStationManager {
   // Water level observation cache: station ID → { observed, predicted, time, fetchedAt }
   private waterLevelCache = new Map<string, { observed: number; predicted: number; time: string; fetchedAt: number }>();
   private fetching = new Set<string>(); // stations currently being fetched
+  /** Stations stay switched on but are not drawn, fetched or clickable. */
+  private suppressed = false;
   // Active popup state — so we can re-render when forecast time changes
   private activePopup: {
     type: TideLayerType;
@@ -114,6 +116,25 @@ export class TideStationManager {
       this.updateAllPredictions(); // rebuild markers for new viewport
     });
     map.on('zoom', () => { this.scheduleDeclutter(); });
+  }
+
+  /** Hide every station without changing which layers are on, or undo that. */
+  setSuppressed(suppressed: boolean): void {
+    if (suppressed === this.suppressed) return;
+    this.suppressed = suppressed;
+    const map = this.map;
+    if (!map) return;
+    for (const type of this.enabledLayers) {
+      const id = this.pointLayerId(type);
+      if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', suppressed ? 'none' : 'visible');
+      if (suppressed) this.clearDomMarkers(type);
+    }
+    if (suppressed) {
+      this.activePopup = null;
+      return;
+    }
+    void this.fetchVisibleHarmonics();
+    this.updateAllPredictions();
   }
 
   /** Set the popup callback used by DOM marker clicks. Call after attach. */
@@ -237,6 +258,8 @@ export class TideStationManager {
       id: this.pointLayerId(type),
       type: 'circle',
       source: sid,
+      // The stations may arrive after being suppressed.
+      layout: { visibility: this.suppressed ? 'none' : 'visible' },
       filter: ['!', ['get', 'hasData']],
       paint: {
         'circle-color': cfg.color,
@@ -295,7 +318,7 @@ export class TideStationManager {
    */
   private async fetchVisibleHarmonics(): Promise<void> {
     const map = this.map;
-    if (!map) return;
+    if (!map || this.suppressed) return;
 
     // Launch each type independently — water levels won't wait behind tides
     const tasks: Promise<void>[] = [];
@@ -506,7 +529,8 @@ export class TideStationManager {
   /** Create or update DOM markers only for stations visible in the viewport. */
   private updateDomMarkers(type: TideLayerType, fc: GeoJSON.FeatureCollection): void {
     const map = this.map;
-    if (!map) return;
+    // Also covers fetches that finish after suppression began.
+    if (!map || this.suppressed) return;
     const cfg = LAYER_CONFIGS[type];
     const bounds = map.getBounds();
     const prefix = `${type}:`;
@@ -664,7 +688,7 @@ export class TideStationManager {
     this.showPopupFn = showPopup;
     this.activePopup = null;
     const layerIds = this.getActivePointLayerIds().filter((id) => map.getLayer(id));
-    if (layerIds.length === 0) return false;
+    if (this.suppressed || layerIds.length === 0) return false;
 
     const features = map.queryRenderedFeatures(ev.point, { layers: layerIds });
     if (features.length === 0) return false;

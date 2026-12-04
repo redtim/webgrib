@@ -43,6 +43,10 @@ export function overlayState(id: string, phase: RadarPhase): { allowed: boolean;
   return { allowed: true, note: '' };
 }
 
+export function overlayVisible(checked: boolean, id: string, phase: RadarPhase): boolean {
+  return checked && overlayState(id, phase).allowed;
+}
+
 const SHORT_LAYERS = [RADAR_LAYER_PARAM, 'refc', 'wind', 'gust', 'temperature', 'prate', 'cloud-cover', 'vis'];
 
 /** What easy mode lists while radar is on, until "More" is pressed. */

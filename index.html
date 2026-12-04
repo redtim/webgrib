@@ -433,6 +433,15 @@
         color: var(--glyph-color, #fff);
       }
 
+      .easy-rail-item[hidden], .easy-rail-header[hidden] { display: none; }
+      .easy-rail-item:disabled, .easy-rail-item:disabled:hover {
+        background: rgba(22, 27, 34, 0.6); color: #8b949e; border: 1px dashed #484f58; cursor: default;
+      }
+      .easy-rail-item:disabled .easy-rail-swatch { opacity: 0.35; }
+      .easy-rail-more { min-height: 36px; padding: 6px 14px; margin-bottom: 0; }
+      /* The list ends 12px above the radar bar, which sits 24px up. */
+      :root.radar-on[data-mode="easy"] #easy-rail { max-height: calc(100vh - 52px - var(--radar-bar-h, 70px) - 36px); }
+
       /* Forecast radar's thumbnail carries a clock, to tell it from observed radar */
       .easy-rail-swatch { position: relative; }
       .easy-rail-badge {

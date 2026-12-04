@@ -3,7 +3,7 @@ process.env.TZ = 'America/Los_Angeles';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearRadarParams, clockTime, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, RADAR_LAYER_PARAM,
+  clearRadarParams, clockTime, coverageOffScreen, hourMark, initialRadarView, legendEnds, nearestSlot, overlayState, overlayVisible, RADAR_LAYER_PARAM,
   scanLabel, shortListIds, tickPositions, writeRadarParams,
 } from '../src/demo/radar/rules.js';
 import { liveView, NOW } from './radarFakes.js';
@@ -188,4 +188,18 @@ test('clockTime is a 12-hour time in the view zone', () => {
   const at = Date.UTC(2013, 4, 20, 19, 34);
   assert.equal(clockTime(at, 'utc'), '7:34 PM');
   assert.equal(clockTime(at, 'local'), '12:34 PM');
+});
+
+test('overlayVisible only where the box is checked and the phase allows it', () => {
+  const allowed = {
+    off: OVERLAYS,
+    live: ['lightning', 'waterlevels', 'tidepredictions', 'currentpredictions', 'wavebuoys'],
+    past: [] as string[],
+  };
+  for (const phase of ['off', 'live', 'past'] as const) {
+    for (const id of OVERLAYS) {
+      assert.equal(overlayVisible(true, id, phase), allowed[phase].includes(id), `${id} ${phase}`);
+      assert.equal(overlayVisible(false, id, phase), false, `${id} ${phase} unchecked`);
+    }
+  }
 });

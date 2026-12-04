@@ -70,6 +70,10 @@ export class RadarBar {
     const row = el('div', 'radar-bar-row');
     row.append(modes, this.play, slider, this.when, this.length);
     root.appendChild(row);
+    // The layer list ends above the bar, whose height varies.
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--radar-bar-h', `${root.offsetHeight}px`);
+    }).observe(root);
   }
 
   render(snapshot: RadarSnapshot): void {

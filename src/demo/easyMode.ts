@@ -116,9 +116,12 @@ export class EasyUI {
   private card: HTMLElement;
   private title: HTMLElement;
   private modeBtn: HTMLButtonElement;
-  private overlayItems = new Map<string, HTMLElement>();
+  private overlayItems = new Map<string, HTMLButtonElement>();
   private items = new Map<string, HTMLElement>();
   private radarItem = railItem('Radar', RADAR_ICON_BACKGROUND);
+  /** Each group heading with the items under it. */
+  private groups: { header: HTMLElement; items: HTMLButtonElement[] }[] = [];
+  private moreItem = railMore();
   private onModeChange: (mode: UiMode) => void;
 
   constructor(opts: EasyUIOptions) {
@@ -136,21 +139,21 @@ export class EasyUI {
         // Observed radar opens the first group.
         const first = group === '';
         group = layer.group;
-        rail.appendChild(railHeader(group));
-        if (first) rail.appendChild(this.radarItem);
+        this.addGroup(rail, group);
+        if (first) this.addItem(rail, this.radarItem);
       }
       const item = railItem(layer.label, iconBackground(layer.id, swatchGradient(variable)));
       item.addEventListener('click', () => opts.onSelect(variable));
       // The forecast's reflectivity, marked so it is not taken for observations.
       if (layer.id === 'refc') item.querySelector('.easy-rail-swatch')!.innerHTML = CLOCK_BADGE;
-      rail.appendChild(item);
+      this.addItem(rail, item);
       this.items.set(layer.id, item);
     }
 
     this.radarItem.querySelector('.easy-rail-swatch')!.innerHTML = SWEEP_ICON;
     this.radarItem.addEventListener('click', () => opts.onRadar());
 
-    rail.appendChild(railHeader('Overlays'));
+    this.addGroup(rail, 'Overlays');
     for (const overlay of EASY_OVERLAYS) {
       const background = iconBackground(overlay.id, '');
       const item = railItem(overlay.label, background || overlay.background, background ? '' : overlay.glyph);
@@ -158,9 +161,12 @@ export class EasyUI {
       item.addEventListener('click', () => {
         opts.onOverlay(overlay.id, !item.classList.contains('active'));
       });
-      rail.appendChild(item);
+      this.addItem(rail, item);
       this.overlayItems.set(overlay.id, item);
     }
+
+    this.moreItem.addEventListener('click', () => this.setShortList(null));
+    rail.appendChild(this.moreItem);
 
     this.modeBtn = document.getElementById('mode-toggle') as HTMLButtonElement;
     this.modeBtn.addEventListener('click', () => {
@@ -198,6 +204,41 @@ export class EasyUI {
     this.overlayItems.get(id)?.classList.toggle('active', visible);
   }
 
+  /** Disable an overlay that cannot be shown, saying why; its choice is kept. */
+  setOverlayAvailability(id: string, { allowed, note }: { allowed: boolean; note: string }): void {
+    const item = this.overlayItems.get(id);
+    const overlay = EASY_OVERLAYS.find((o) => o.id === id);
+    if (!item || !overlay) return;
+    item.disabled = !allowed;
+    const text = note ? `${overlay.label} \u00B7 ${note}` : overlay.label;
+    item.title = text;
+    item.querySelector('.easy-rail-label')!.textContent = text;
+  }
+
+  /** List only these, with a More button for the rest; null lists everything. */
+  setShortList(ids: { layers: string[]; overlays: string[] } | null): void {
+    const keep = ids && new Set<HTMLElement | undefined>([
+      ...ids.layers.map((id) => (id === 'nexrad' ? this.radarItem : this.items.get(id))),
+      ...ids.overlays.map((id) => this.overlayItems.get(id)),
+    ]);
+    for (const { header, items } of this.groups) {
+      for (const item of items) item.hidden = keep !== null && !keep.has(item);
+      header.hidden = items.every((item) => item.hidden);
+    }
+    this.moreItem.hidden = keep === null;
+  }
+
+  private addGroup(rail: HTMLElement, name: string): void {
+    const header = railHeader(name);
+    rail.appendChild(header);
+    this.groups.push({ header, items: [] });
+  }
+
+  private addItem(rail: HTMLElement, item: HTMLButtonElement): void {
+    rail.appendChild(item);
+    this.groups[this.groups.length - 1]!.items.push(item);
+  }
+
   private updateModeBtn(): void {
     const easy = getUiMode() === 'easy';
     this.modeBtn.textContent = easy ? 'Expert mode' : 'Easy mode';
@@ -217,7 +258,15 @@ function railHeader(text: string): HTMLElement {
   return el;
 }
 
-function railItem(label: string, swatchBackground: string, glyph = ''): HTMLElement {
+function railMore(): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.className = 'easy-rail-item easy-rail-more';
+  button.textContent = 'More';
+  button.hidden = true;
+  return button;
+}
+
+function railItem(label: string, swatchBackground: string, glyph = ''): HTMLButtonElement {
   const item = document.createElement('button');
   item.className = 'easy-rail-item';
   item.title = label;

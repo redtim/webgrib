@@ -32,7 +32,10 @@ import { Panel } from './panel.js';
 import { RadarMode } from './radar/radarMode.js';
 import { RadarCard } from './radar/card.js';
 import { RadarBar } from './radar/bar.js';
-import { clearRadarParams, RADAR_LAYER_PARAM, writeRadarParams } from './radar/rules.js';
+import {
+  clearRadarParams, overlayState, overlayVisible, RADAR_LAYER_PARAM, shortListIds, writeRadarParams,
+  type RadarPhase,
+} from './radar/rules.js';
 import { spaced } from '../radar/throttle.js';
 import type { RadarSnapshot } from '../radar/controller.js';
 import { Timeline } from './timeline.js';
@@ -388,7 +391,8 @@ async function main(): Promise<void> {
     parent: timelineBar,
     probeCycle: cycleExists,
     onChange: (_cycle, _fhour) => {
-      tideManager?.setForecastTime(timeline.validDate());
+      // With radar on, the stations follow the clock instead.
+      if (!radarMode?.on) tideManager?.setForecastTime(timeline.validDate());
       if (currentVariable) {
         return loadLevel(currentVariable, levelSlider.index, _cycle, _fhour);
       }
@@ -444,6 +448,8 @@ async function main(): Promise<void> {
     overlayBoxes.set(id, box);
     box.addEventListener('change', () => {
       easyUi.setOverlay(id, box.checked);
+      // After the overlay's own listener, so that radar has the last word.
+      if (radarMode?.on) applyOverlay(id, radarMode.phase);
       syncUrl();
       refreshForecast();
     });
@@ -485,7 +491,55 @@ async function main(): Promise<void> {
 
   const easyStatus = document.getElementById('easy-status')!;
 
+  /** The radar phase the overlays were last set for. */
+  let overlayPhase: RadarPhase = 'off';
+  let stationClock: number | undefined;
+
+  /** Show an overlay only where radar allows it; its checkbox is never changed. */
+  function applyOverlay(id: string, phase: RadarPhase): void {
+    const box = overlayBoxes.get(id);
+    if (!box) return;
+    const state = overlayState(id, phase);
+    const visible = overlayVisible(box.checked, id, phase);
+    box.disabled = !state.allowed;
+    box.title = state.note;
+    easyUi.setOverlayAvailability(id, state);
+    switch (id) {
+      case 'lightning':
+        lightningLayer.setVisible(visible);
+        break;
+      case WAVE_BUOY_OVERLAY_ID:
+        void waveBuoys?.setVisible(visible);
+        break;
+      // Forecast overlays are drawn by the forecast loads, so only hiding is done here.
+      case 'particles':
+        if (!state.allowed && windLayer.isAttached()) windLayer.setVisible(false);
+        break;
+      case 'isobars':
+        if (!state.allowed) isobarLayer.setVisible(false);
+        break;
+      default:
+        tideManager?.setSuppressed(!state.allowed);
+    }
+  }
+
+  function applyRadarPhase(phase: RadarPhase): void {
+    if (phase !== overlayPhase) popup?.remove(); // it may describe something no longer shown
+    overlayPhase = phase;
+    for (const id of overlayBoxes.keys()) applyOverlay(id, phase);
+
+    // Station readings are for now while radar is live, else for the timeline's hour.
+    window.clearInterval(stationClock);
+    if (phase === 'live') {
+      tideManager?.setForecastTime(new Date());
+      stationClock = window.setInterval(() => tideManager?.setForecastTime(new Date()), 60_000);
+    } else if (phase === 'off') {
+      tideManager?.setForecastTime(timeline.validDate());
+    }
+  }
+
   function renderRadar(snapshot: RadarSnapshot): void {
+    if (radarMode && radarMode.phase !== overlayPhase) applyRadarPhase(radarMode.phase);
     const { view, frame, problem, loading, day } = snapshot;
     radarCard?.render(snapshot);
     radarBar?.render(snapshot);
@@ -511,6 +565,9 @@ async function main(): Promise<void> {
     easyUi.setRadarActive(true);
     radarMode.setOpacity(Number(opacityInput.value));
     radarMode.enter({ shared });
+    applyRadarPhase(radarMode.phase);
+    const switchedOn = [...overlayBoxes].filter(([, box]) => box.checked).map(([id]) => id);
+    easyUi.setShortList(shortListIds(switchedOn));
   }
 
   function leaveRadar(): void {
@@ -519,6 +576,8 @@ async function main(): Promise<void> {
     radarBar?.hide();
     document.documentElement.classList.remove('radar-on');
     easyUi.setRadarActive(false);
+    easyUi.setShortList(null);
+    applyRadarPhase('off');
     easyUi.setBusy(activeLoads > 0);
     easyStatus.textContent = '';
   }
@@ -1585,11 +1644,28 @@ async function main(): Promise<void> {
   tideManager?.setPopupCallback((lngLat, html) =>
     showPopup(new maplibregl.LngLat(lngLat.lng, lngLat.lat), html));
 
+  /** Clicks with radar on: stations and strikes only, no model readout. */
+  function inspectUnderRadar(ev: maplibregl.MapMouseEvent): void {
+    const hit = lightningLayer.isVisible() ? lightningLayer.hitTest(ev.lngLat.lng, ev.lngLat.lat) : null;
+    const strike = sampleLightning(ev.lngLat.lng, ev.lngLat.lat);
+    if (!hit || !strike) return;
+    const rows = [
+      '<div class="inspect-title" style="color:#ffcf57">&#9889; Lightning Strike</div>',
+      inspectRow('time', strike),
+    ];
+    if (getUiMode() === 'expert') rows.push(inspectRow('location', `${hit.lon.toFixed(3)}, ${hit.lat.toFixed(3)}`));
+    showPopup(ev.lngLat, rows.join(''));
+  }
+
   map.on('click', (ev) => {
     // Wave buoys open their own spectrum panel instead of the inspect popup.
     if (waveBuoys.handleClick(ev, map)) return;
     // Check tide station layers first — they handle their own popup
     if (tideManager.handleClick(ev, map, (lngLat, html) => showPopup(new maplibregl.LngLat(lngLat.lng, lngLat.lat), html))) {
+      return;
+    }
+    if (radarMode?.on) {
+      inspectUnderRadar(ev);
       return;
     }
 
